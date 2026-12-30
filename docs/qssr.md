@@ -5,6 +5,53 @@ The Longshot 4K scene measured 13.3 ms with QSSR and 18.8 ms with FSR 4. VI has 
 Both QSSR profiles target the main TAA resolve before post-processing. Compare 60 FPS with QSSR 30→60
 to isolate reconstruction, then compare the two QSSR profiles for pacing.
 
+## Prepare the QSSR module
+
+**Bring your own `libScePsmlMfsr2b.prx`.** Both QSSR profiles use this exact base PS5 module.
+The release contains no PRX. The helper uses your local file and never downloads the module.
+The original file and the installable copy have the same name. Identify yours by size and SHA-256.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Original plaintext PRX | 969,078 | `757ae2046fde3104548289a7908ec3b94a20eecff12a20fe2ea016bae84be75b` |
+| Ready for VIVR | 930,266 | `1dbcd69a92d604a632d6f0cfa05f00b6e80ff928881efa025560ee02f704d06c` |
+
+If you already have the ready file from your own Longshot build, verify it and skip straight to copying it.
+If neither hash matches, stop. A similar filename or another version of the module is insufficient.
+
+### Build a loader-ready copy on macOS or Linux
+
+1. Download **Source code (zip)** from the [VIVR QSSR release](https://github.com/johninnl-mirror/vivr-qssr/releases)
+   and extract it, or use a checkout at the same tag. Open a terminal in the extracted project root.
+2. Install Python 3.9 or later. To prepare the original PRX, also install a C++20 compiler and zlib development
+   headers. On macOS, use Xcode Command Line Tools. On Debian or Ubuntu, use `python3`, `g++` and `zlib1g-dev`.
+   No PS5 SDK, game executable or Longshot checkout is required for this step.
+3. Set the path to your own module. The example assumes you saved it in Downloads.
+
+   ```bash
+   module="$HOME/Downloads/libScePsmlMfsr2b.prx"
+   python3 native/tools/prepare_qssr.py --check "$module"
+   ```
+
+4. If the check reports **original, preparation required**, run the following command from the same directory.
+
+   ```bash
+   python3 native/tools/prepare_qssr.py "$module"
+   ```
+
+   The [helper](../native/tools/prepare_qssr.py) compiles the bundled host packaging tool, adjusts the two
+   loader version fields in a temporary copy and wraps it in a plaintext FSELF. It checks the round trip
+   and final hash. The original stays unchanged. Set `CXX` to the compiler executable if `c++` is unavailable.
+   The helper prints the full output path and reuses an existing verified output.
+
+5. With the game closed, copy the **930,266-byte** file to **`/data/vivr/libScePsmlMfsr2b.prx`** on the PS5.
+   The helper puts it under `dist/qssr/data/vivr/` in the extracted project. If you already had a verified
+   ready copy, use that file directly. The launcher reads this file from storage. Send only the ELF payloads to the ELF loader.
+
+Check `/data/vivr/ps5-worker.txt` after launching with a QSSR profile. A missing or mismatched module
+leaves VI using TAA. `QSSR: ready` indicates initialization. Look for `native TAA resolve replaced`
+and `GPU completed` to confirm that frames reached the GPU.
+
 ## Switch profiles without reinstalling
 
 Install the owner-supplied module once and send the resident launcher once per boot. The public release
@@ -27,9 +74,6 @@ The loader records its decision for this process in `/data/vivr/ps5-fg-vr-launch
 | QSSR 30→60 | 2 | 1280 × 720 | Same cadence, QSSR in the game's scene pass |
 | QSSR 40→120 | 3 | 1280 × 720 | 40 real and 80 generated, one new pair per 120 Hz refresh |
 
-Both QSSR profiles need the owner's **already staged Longshot** module at `/data/vivr/libScePsmlMfsr2b.prx`.
-The loader-ready file is 930,266 bytes, SHA-256
-`1dbcd69a92d604a632d6f0cfa05f00b6e80ff928881efa025560ee02f704d06c`.
 The launcher contains no copy. The VIVR module checks size and hash before loading. A missing or
 incompatible file, loader refusal, insufficient memory or rejected dispatch leaves the selected cadence
 using VI's TAA. An unsupported command layout leaves the original dispatch in place. The profile row shows

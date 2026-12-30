@@ -42,6 +42,22 @@ None of these are ours to redistribute — get them from their own sources and p
 The **LSFG backend sources** are now in the repo (`third_party/lsfg-vk/`, GPL-3.0, third-party); `setup.sh` uses
 them automatically unless you override `LSFG_REF`.
 
+## Building the QSSR module package
+
+VIVR builds without a QSSR binary. Both QSSR profiles load the same user-supplied
+`libScePsmlMfsr2b.prx` from `/data/vivr/libScePsmlMfsr2b.prx` on the console. The public release
+does not include it. If you only need to prepare this file, skip the payload toolchain and follow
+[the standalone instructions](docs/qssr.md#prepare-the-qssr-module). From the repository root on
+macOS or Linux, with Python 3.9+, a C++20 compiler and zlib installed, run
+
+```bash
+python3 native/tools/prepare_qssr.py "$HOME/Downloads/libScePsmlMfsr2b.prx"
+```
+
+The verified output is `dist/qssr/data/vivr/libScePsmlMfsr2b.prx`. Keep both copies out of Git and
+release assets. For changes to the conversion shader, regenerate the embedded SPIR-V with
+`bash native/m3b3/gen_qssr_spv_h.sh` before building the module.
+
 ## Build order
 
 ```bash

@@ -10,7 +10,8 @@
 # VIVR — VR for VI
 
 > **QSSR alpha for base PS5.** This fork of [VIVR](https://github.com/thenayr/vivr) adds two experimental
-> QSSR profiles. They require a separately supplied module. Start with [profile setup](docs/qssr.md).
+> QSSR profiles. Bring your own **`libScePsmlMfsr2b.prx`**. Follow the
+> [module preparation guide](docs/qssr.md#prepare-the-qssr-module) before selecting QSSR.
 > On-console performance and image quality for these profiles remain unverified.
 
 **VR for VI puts the game in your PlayStation VR2 headset:** stereo 3D at 90 Hz, head tracking, eye-tracked
@@ -99,6 +100,10 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 - Optional: a PS4 / PS5 **flight stick** or a **Logitech G29** steering wheel.
 
 ## Install
+
+**For QSSR on base PS5**, first [prepare your own `libScePsmlMfsr2b.prx`](docs/qssr.md#prepare-the-qssr-module).
+The original and loader-ready files have different hashes. Copy the verified 930,266-byte result to
+`/data/vivr/libScePsmlMfsr2b.prx`. STOCK and plain 60 FPS work without this file.
 
 You need two files from the release: `vr-enable.elf` and `ps5-vi-vr-auto.elf`. Everything VIVR keeps on the console
 lives in `/data/vivr/`.
