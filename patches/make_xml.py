@@ -13,6 +13,13 @@ def orig(addr, n):
 fps = [(0x045ec831, "c5fa110567ec9b06", "9090909090909090"),   # vmovss xmm0 -> frame-time limit (init path)
        (0x04373ef3, "c5fa1105a575c306", "9090909090909090"),   # vmovss xmm0 -> frame-time limit (settings path)
        (0x0afab4a0, "8988083d",         "3ec3ae39")]           # limit 1/30 s -> 1/3000 s
+# VI-Patch g40, PPSA38500 01.002.001. Both game setters select 40.
+# Only a forced 120 Hz TV should also request three TV vblanks. The
+# VR limiter uses the headset port's three vblanks independently.
+vr40 = fps + [(0x04373e51, "8b831c0e0000", "b82800000090"),
+              (0x044d2be1, "418b8604020000", "b8280000006690")]
+vr40_tv = vr40 + [(0x04373e57, "c605aa7c840aff", "c605aa7c840a03"),
+                  (0x044d2bc8, "c605398f6e0aff", "c605398f6e0a03")]
 def flip(rate):  # sceVideoOutSetFlipRate(handle, interval-1) -> (handle, rate) at all three call sites
     r = f"{rate:02x}000000"
     return [(0x048a3300, "89de4531f683ee01410f42f6",   "be" + r + "4531f6" + "90909090"),
@@ -326,6 +333,8 @@ variants = [
   ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 52 / 60 % without the Pro graphics tier.", "Criminal, Raul (VI-Patch)", ps5_preset),
   ("Heat haze switch (VR menu)", "The VR menu's Heat haze row (VR patches page), live: AUTO turns the game's heat-wave distortion off from the first live PSSR switch until the next launch (a switch can leave it drawn over everything far away); OFF and ON at once. On its own it changes nothing. Applied by itself at a VR launch.", "nayr", heat_haze_live()),
   ("Script tick (Fly like Superman)", "Lets the mod run its per-frame code on the game's script threads (through the PLAYER_PED_ID native), which the in-game menu's Fly like Superman needs. On its own it changes nothing. Applied by itself at every launch.", "nayr", script_tick()),
+  ("VR 40 FPS (headset paced)", "VIVR QSSR 40 only. The headset paces the game at 40 fps. Leave other FPS patches off.", "ZiZc3, Criminal, HSgod (VI-Patch)", vr40),
+  ("VR 40 FPS (forced 120 Hz TV)", "VI-Patch 40 FPS with the three-vblank TV lock. Requires forced 120 Hz TV output. Leave other FPS patches off.", "ZiZc3, Criminal, HSgod (VI-Patch)", vr40_tv),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -351,7 +360,8 @@ print("wrote", OUT)
 # optional 3rd argument: the same patches as a C table for the one payload, which applies the ones switched on
 # (/data/vivr/ps5-fg-patch-<id>, the in-game menu's "Game patches" page) at launch - no PS Patch System needed
 if len(sys.argv) > 3:
-    ids = {"60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off (": "pssr-off", "GPU memory": "gpumem",
+    ids = {"VR 40 FPS (headset": "fps-vr40", "VR 40 FPS (forced": "fps-vr40-tv",
+           "60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off (": "pssr-off", "GPU memory": "gpumem",
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR off, Pro": "pro-mode",
            "Draw distance 75": "lod-75", "Draw distance 50": "lod-50", "Ray-traced sun": "rt-sun",

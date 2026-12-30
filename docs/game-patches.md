@@ -129,6 +129,31 @@ per-variant frame-rate measurement is recorded.
 **Status:** `fps-40` was reported "applied at launch" on a PS5 Pro 13.00 (e458564); the 40 fps cadence itself was not
 confirmed, and the variant notes still mark "Full refresh" and "Locked 40" **Untested**.
 
+### QSSR 40→120 on base PS5 13.60 (fps-vr40, fps-vr40-tv)
+
+**Why.** Merely advancing the unpatched game to 40 fps can run the world too fast. The existing
+flat 40 lock changes the TV flip interval at three sites. VR instead uses the PS VR2's own
+120 Hz grid. A fixed three-refresh TV lock would give 20 fps on a 60 Hz mirror before takeover.
+
+**Evidence.** VI-Patch's 40 FPS XML and g40 array credit ZiZc3, Criminal and HSgod. The supplied
+PPSA38500 01.002.001 dump matched every original byte on 2026-12-30. Both variants reuse the three
+frame-time changes above. They additionally set the two game rate readers to 40.
+
+| Runtime address | Original | Replacement | When |
+| --- | --- | --- | --- |
+| `0x04373e51` | `8b831c0e0000` | `b82800000090` | Both |
+| `0x044d2be1` | `418b8604020000` | `b8280000006690` | Both |
+| `0x04373e57` | `c605aa7c840aff` | `c605aa7c840a03` | Forced 120 Hz TV only |
+| `0x044d2bc8` | `c605398f6e0aff` | `c605398f6e0a03` | Forced 120 Hz TV only |
+
+**Selection and risks.** Only the VR profile selects these built-ins. The normal five-site path uses
+the headset limiter. If PS Patch System already requests forced TV 120 Hz, the seven-site variant
+matches the complete VI-Patch XML. That setting does not prove the TV accepted 120 Hz. Keep it
+off for testing. External frame-rate entries can conflict, so VIVR checks ownership of all seven sites.
+The module checks the loader's applied-patch list for this process and the live frame-time data word.
+If either check fails, it keeps 30→60 pacing. No mid-game writes or automatic TV mode changes are needed.
+The 25 ms target and simulation speed still require a console test.
+
 ## PSSR off (pssr-off)
 
 **Purpose.** Make the game use its non-PSSR (fallback) upscaler — the one frame generation reads motion vectors from —

@@ -106,6 +106,12 @@ static inline void mv_desc_size(uint32_t d1, uint32_t d2, uint32_t *w, uint32_t 
 
 #include "haze_reset.inc" /* zero the game's heat-haze input after every reset (#194; hz_after_reset, hz_poll) */
 
+#if G6_VR
+namespace vq {
+static uint64_t apply(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+}
+#endif
+
 /* in place of the fallback upscaler's apply(result, upscaler, inputs): it takes no float arguments (its first
  * use of xmm0 is a load), so forwarding the six integer registers is the whole call */
 static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
@@ -164,7 +170,12 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
     }
     /* dcbprobe (armed only): where the render thread's command buffer stands before / after the upscaler records */
     dcbp_apply_before();
-    const uint64_t r = ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
+    const uint64_t r =
+#if G6_VR
+        b == MV_OBJ_FALLBACK && g_mv_orig == MV_APPLY_ORIG && mv_plausible(c)
+            ? vq::apply(a, b, c, d, e, f) :
+#endif
+        ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
     dcbp_apply_after();
     hz_after_reset(); /* heat-haze input zeroed once after every reset (haze_reset.inc; #194) */
     return r;

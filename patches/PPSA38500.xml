@@ -335,4 +335,24 @@
       <Line Type="bytes" Address="0x0936be00" Value="534889fbe813000000488b0590a185054885c074054889dfffd05bc3554889e54157e9af03d1fd" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="VR 40 FPS (headset paced)" Note="VIVR QSSR 40 only. The headset paces the game at 40 fps. Leave other FPS patches off." Author="ZiZc3, Criminal, HSgod (VI-Patch)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x045ec831" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x04373ef3" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0afab4a0" Value="3ec3ae39" />
+      <Line Type="bytes" Address="0x04373e51" Value="b82800000090" />
+      <Line Type="bytes" Address="0x044d2be1" Value="b8280000006690" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="VR 40 FPS (forced 120 Hz TV)" Note="VI-Patch 40 FPS with the three-vblank TV lock. Requires forced 120 Hz TV output. Leave other FPS patches off." Author="ZiZc3, Criminal, HSgod (VI-Patch)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x045ec831" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x04373ef3" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0afab4a0" Value="3ec3ae39" />
+      <Line Type="bytes" Address="0x04373e51" Value="b82800000090" />
+      <Line Type="bytes" Address="0x044d2be1" Value="b8280000006690" />
+      <Line Type="bytes" Address="0x04373e57" Value="c605aa7c840a03" />
+      <Line Type="bytes" Address="0x044d2bc8" Value="c605398f6e0a03" />
+    </PatchList>
+  </Metadata>
 </Patch>

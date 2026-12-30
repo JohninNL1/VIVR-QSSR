@@ -223,6 +223,7 @@ static inline VkDescriptorSet fg_resolve_set(uint32_t r, uint32_t g, uint32_t t)
 }
 static VkImageView g_fg_dil = VK_NULL_HANDLE;
 static VkImageView g_fg_stab[2] = {}, g_fg_stab_z = VK_NULL_HANDLE; /* the history (by block, in turn); the eye pairs' depth */
+static uint32_t g_fg_stab_w = FG_RW, g_fg_stab_h = FG_RH;
 static bool g_fg_stab_on = false;      /* this block: the VR path's eye pairs read it (loop_label_inline) */
 static float g_fg_stab_new = 0.25f;    /* this frame's share (the VR path's /data/vivr/ps5-fg-vr-steady) */
 static uint32_t g_fg_stab_hold = 0;    /* frames a thin line's depth is held (/data/vivr/ps5-fg-vr-hold), 0 .. 8 */
@@ -446,9 +447,18 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     g_fg_keys = fg_buffer(allocator, rn * 4u * 2u, false, nullptr);
     g_fg_tags = fg_buffer(allocator, 64, true, &tags_mapped);
     g_fg_dil = fg_image(device, allocator, FG_RW, FG_RH);
+#if G6_VR
+    /* Three pairs per block need the seventh eye slot. The classic pass
+     * only uses the live render rectangle for all three history images. */
+    if (g_vr_profile == VR_QSSR_40)
+    {
+        g_fg_stab_w = 1280u;
+        g_fg_stab_h = 720u;
+    }
+#endif
     for (int h = 0; h < 2; h++) /* .x the smoothed depth (signed: the side), .y the held nearer depth (mvfg.comp PASS 1) */
-        g_fg_stab[h] = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32G32_SFLOAT);
-    g_fg_stab_z = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32_SFLOAT);
+        g_fg_stab[h] = fg_image(device, allocator, g_fg_stab_w, g_fg_stab_h, VK_FORMAT_R32G32_SFLOAT);
+    g_fg_stab_z = fg_image(device, allocator, g_fg_stab_w, g_fg_stab_h, VK_FORMAT_R32_SFLOAT);
     bool res = g_fg_snap && g_fg_keys && g_fg_tags && tags_mapped && g_fg_dil && g_fg_stab[0] && g_fg_stab[1] && g_fg_stab_z;
     for (int l = 0; l <= FG_LEVELS; l++)
     {
@@ -473,7 +483,7 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     sci.maxLod = 0.0f;
     res = res && vkCreateSampler(device, &sci, nullptr, &g_fg_sampler) == VK_SUCCESS;
     flog(L, "mvfg: buffers + images (~%zu MB) + sampler -> %s\n",
-         (rn * 8u * 3u + rn * 8u + rn * 8u * 3u + rn * 8u + rn * 20u) >> 20, res ? "ok" : "FAILED");
+         (rn * 8u * 3u + rn * 8u + rn * 8u * 3u + rn * 8u + (size_t)g_fg_stab_w * g_fg_stab_h * 20u) >> 20, res ? "ok" : "FAILED");
     if (!res)
         return;
 
@@ -709,7 +719,7 @@ static void mvfg_poll(void)
              mask ? "shown from the nearer real frame while up" : "interpolated like the rest");
     }
 #if G6_VR
-    const bool gen92 = sw_on(VIVR_DIR "ps5-fg-vr-gen92");
+    const bool gen92 = !g_vr_profile && sw_on(VIVR_DIR "ps5-fg-vr-gen92");
     if (gen92 != g_fg_vr_gen92)
     {
         g_fg_vr_gen92 = gen92;
@@ -1332,7 +1342,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_blocks++;
     if (!can)
         return false;
-    if (g_fg_stab_on)
+    if (g_fg_stab_on && rw <= g_fg_stab_w && rh <= g_fg_stab_h)
     {
         const bool hist = g_fg_stab_seq == seq - 1 && !cut;
         g_fg_stab_cur ^= 1u;

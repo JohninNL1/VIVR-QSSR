@@ -6,6 +6,19 @@ a row with a red **\*** after its name applies at the next launch, and once one 
 launch, "\* Restart required" shows at the top (set back, it goes); the others apply at once (the PSSR Render
 resolution row counts only above the size the game started with).
 
+## Base PS5 on firmware 13.60
+
+**VR graphics → VR profile** applies at the next game launch with the headset connected.
+The setting is `/data/vivr/ps5-fg-vr-profile`. STOCK (absent or `0`) keeps the defaults below.
+60 FPS (`1`) and QSSR 30→60 (`2`) use stock game timing and one generated midpoint.
+Each pair is used twice. QSSR 40→120 (`3`) applies VI-Patch timing at launch, generates two
+intermediate pairs per real frame, and uses every 120 Hz headset refresh for a new pair.
+The same launcher handles all four options. No reinstall is needed when changing the row.
+Experimental profiles select the 720p scene, override saved VR refresh and game rate, and ignore
+flat FPS switches during VR. The default eye scale becomes 1.0. An explicit eye scale still takes
+precedence. Selecting STOCK restores the saved settings.
+See [QSSR setup, limits and timing](qssr.md) for the module requirement and fallback.
+
 ## VR patches applied at a VR launch
 
 At a **VR launch** (no `/data/vivr/ps5-fg-vr-off`, the PS VR2 connected over USB and the game marked as a PS VR2 app), the payload

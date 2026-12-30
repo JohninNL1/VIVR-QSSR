@@ -2250,6 +2250,9 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         flog(VIVR_DIR "ps5-worker.txt", "tsc %llu Hz (kernel %llu): limiter period %llu ticks\n",
              (unsigned long long)g_tsc_hz, (unsigned long long)hz, (unsigned long long)g_period_ticks);
         startup_stamp("output images, frame label");
+#if G6_VR
+        vr_profile_init(); /* the patched game rate is needed by measure_refresh as well as the VR thread */
+#endif
 #if G6_MULTIGEN
         /* 40->120: 120 Hz -> 2 generated per real at a 40 fps base, 60 Hz -> 1 at 30 (loop_label_multi.inc) */
 #ifdef G6_HAS_MENU
@@ -2339,6 +2342,8 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
                  "held, %llu requests it had no room for\n",
                  a_allocs, a_peak >> 10, a_live >> 10, a_full);
         }
+        if (vr_profile_qssr(g_vr_profile) && !worker_run(vq::boot, &allocator, 3000))
+            flog(WORKER_LOG, "QSSR: startup job unavailable, using original ring\n");
         vr_start(); /* the PSVR2 output (vr.inc), idle until /data/vivr/ps5-fg-vr */
 #endif
         startup_stamp("VR set up (eye buffers, output thread)");

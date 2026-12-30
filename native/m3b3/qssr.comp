@@ -1,0 +1,40 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+// Runs inside VI's fallback apply. Preserve the game's compressed sampling
+// descriptors, and give QSSR plain, single-level linear planes.
+layout(local_size_x=8,local_size_y=8) in;
+layout(push_constant) uniform Params { uint phase, slot; } pc;
+layout(set=0,binding=0) uniform texture2D motionTex;
+layout(set=0,binding=1) uniform texture2D depthTex;
+layout(set=0,binding=2) uniform texture2D sceneTex;
+layout(set=0,binding=3,rgba16f) uniform writeonly image2D target;
+layout(set=0,binding=4) uniform sampler2D reconstructed;
+layout(std430,set=0,binding=5) buffer Planes {
+    uvec2 color[921600];
+    uint motion[921600];
+    float depth[921600];
+    uvec2 result[2073600];
+    uvec4 proof[8];
+} q;
+
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if (pc.phase==0u) {
+        uint i=uint(p.y*1280+p.x);
+        vec2 mv=texelFetch(motionTex,p,0).xy;
+        float z=texelFetch(depthTex,p,0).r;
+        vec4 c=texelFetch(sceneTex,p,0);
+        q.depth[i]=z>=0. && z<=1. ? 1.-z : 1.;
+        q.motion[i]=all(lessThan(abs(mv),vec2(4000.))) ? packHalf2x16(mv) : 0u;
+        q.color[i]=uvec2(packHalf2x16(c.rg),packHalf2x16(c.ba));
+    } else {
+        // The game still owns its 4K scene target and subsequent post effects.
+        vec2 uv=(vec2(p)+.5)/vec2(3840,2160);
+        vec3 c=textureLod(reconstructed,uv,0.).rgb;
+        if (all(equal(p,ivec2(1920,1080))))
+            q.proof[pc.slot]=uvec4(1u,floatBitsToUint(c));
+        if (any(isnan(c)) || any(isinf(c)))
+            c=texelFetch(sceneTex,p/3,0).rgb;
+        imageStore(target,p,vec4(c,1.));
+    }
+}

@@ -176,6 +176,14 @@ if [ "$vrstereo_have" != "$vrstereo_want" ]; then
   echo "FAIL: vrstereo_spv.h is stale (built from vrstereo.comp ${vrstereo_have:-unknown}, the tree has $vrstereo_want): run native/m3b3/gen_vrstereo_spv_h.sh" >&2
   exit 1
 fi
+# qssr_spv.h (qssr.inc's VR reconstruction, from qssr.comp)
+qssr_want=$(tr -d '\r' < "$M3/qssr.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
+qssr_have=$(sed -n 's/^#define QSSR_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/qssr_spv.h")
+if [ "$qssr_have" != "$qssr_want" ]; then
+  echo "FAIL: qssr_spv.h is stale (built from qssr.comp ${qssr_have:-unknown}, the tree has $qssr_want): run native/m3b3/gen_qssr_spv_h.sh" >&2
+  exit 1
+fi
+cp "$M3/qssr.inc" "$M3/qssr_profile.h" "$M3/qssr_packets.h" "$M3/qssr_spv.h" "$NATIVE/tool/hash.hpp" /tmp/
 # copyin_spv.h (copyin.inc's GPU frame copy-in, from copyin.comp)
 copyin_want=$(tr -d '\r' < "$M3/copyin.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
 copyin_have=$(sed -n 's/^#define COPYIN_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/copyin_spv.h")

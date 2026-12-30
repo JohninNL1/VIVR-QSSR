@@ -21,6 +21,7 @@
 #include "../vivr_dir.h"
 
 #include "game_patches.h"
+#include "../m3b3/qssr_profile.h"
 
 #define GP_BASE 0x400000u /* the XML's addresses are the eboot's at its usual base */
 #define GP_STEP_SITE 0x0afab4a0u /* the game's 1/30 s frame step (data): every frame-rate patch rewrites it */
@@ -170,13 +171,13 @@ static const char *gp_written_at(uint32_t lo, uint32_t hi) {
  * person" toggle is there). The module cannot check the code itself: a game's code pages are execute-only, and its
  * read of the toggle's hook bytes crashed the game the moment it ran (console 2026-12-10) */
 #define GP_STATE_FILE VIVR_DIR "ps5-fg-game-patches.txt"
-static void gp_write_state(void) {
+static void gp_write_state(int pid) {
     FILE *f = fopen(GP_STATE_FILE, "w");
     if (!f) {
         out("game patches: could not write %s\n", GP_STATE_FILE);
         return;
     }
-    fprintf(f, "# the built-in patches in the game at this launch (written by the payload)\n");
+    fprintf(f, "# pid %d\n# the built-in patches in the game at this launch (written by the payload)\n", pid);
     for (int i = 0; i < GP_COUNT; i++)
         if (g_gp_in[i])
             fprintf(f, "%s\n", GP_PATCHES[i].id);
@@ -305,8 +306,56 @@ static int gp_vr_app(int pid) {
  * so it is a flat launch with a notification, and vr_hmd_note tells the module there is no headset. Logged, and written
  * for the menu (its VR patches page says which, and why) */
 #define GP_VR_LAUNCH_FILE VIVR_DIR "ps5-fg-vr-launch.txt"
+static int g_gp_profile;
+static int g_gp_force_tv120;
+/* An external owner of even one setter must not be mixed with our cap.
+ * The longer variant covers all five common sites plus both TV locks. */
+static int gp_external_fps(void) {
+    char conflict[128];
+    for (int i = 0; i < GP_COUNT; i++) {
+        const struct gp_patch *patch = &GP_PATCHES[i];
+        if (strcmp(patch->id, VR_40_TV_ID) != 0)
+            continue;
+        for (uint32_t j = 0; j < patch->nlines; j++) {
+            const struct gp_line *line = &patch->lines[j];
+            const uint32_t va = line->addr - GP_BASE;
+            if (up_wants_site(line->addr, line->len) ||
+                up_psp_touches(va, va + line->len, conflict, sizeof(conflict)))
+                return 1;
+        }
+        return 0;
+    }
+    return 1;
+}
 static int g_gp_vr_app = -1; /* gp_vr_app of this launch's game (vr_hmd_note) */
-static int gp_vr_launch(int pid) {
+/* Stock 01.002.001 dump, 2026-12-30. FP_REGIONS covers the first 0x800
+ * bytes of apply. Native reconstruction depends on the later UAV bindings,
+ * conditional third dispatch, and context writer too. Read only on opt-in. */
+static int gp_taa_matches(int pid, uintptr_t base) {
+    static const struct { uint32_t va, len; uint64_t hash; } sites[] = {
+        {0x62eae60, 0x2030, UINT64_C(0x5f43e2e8f487d174)},
+        {0x920b80, 0x119, UINT64_C(0x0a4f6983e21f053f)},
+        {0x62eabb0, 0x1b0, UINT64_C(0x5911e67a1eab0548)},
+    };
+    uint8_t bytes[1024];
+    for (size_t i = 0; i < sizeof(sites) / sizeof(sites[0]); ++i) {
+        uint64_t hash = UINT64_C(0xcbf29ce484222325);
+        for (size_t pos = 0; pos < sites[i].len; ) {
+            size_t n = sites[i].len - pos;
+            if (n > sizeof(bytes))
+                n = sizeof(bytes);
+            if (rd(pid, base + sites[i].va + pos, bytes, n) != 0)
+                return 0;
+            for (size_t j = 0; j < n; ++j)
+                hash = (hash ^ bytes[j]) * UINT64_C(0x100000001b3);
+            pos += n;
+        }
+        if (hash != sites[i].hash)
+            return 0;
+    }
+    return 1;
+}
+static int gp_vr_launch(int pid, uintptr_t base) {
     static int for_pid = -1, kind = 0;
     if (pid == for_pid)
         return kind;
@@ -326,11 +375,44 @@ static int gp_vr_launch(int pid) {
     if (hmd && !kind)
         notify("VIVR: no VR this time - the game is not marked as a PS VR2 app.\n"
                "Close it, send vr-enable.elf once, then start it again.");
-    FILE *f = fopen(GP_VR_LAUNCH_FILE, "w");
-    if (f) {
-        fprintf(f, "%s\n%s\n", kind ? "vr" : "flat", why);
-        fclose(f);
+    const unsigned fw = kernel_get_fw_version();
+    const int eligible = !ONE_DIAG && vr_profile_supported(fw, sceKernelGetDirectMemorySize());
+    int requested = VR_STOCK;
+    FILE *setting = fopen(VR_PROFILE_FLAG, "r");
+    if (setting) {
+        char value[16];
+        if (fgets(value, sizeof(value), setting) && (value[1] == 0 || value[1] == '\n' || value[1] == '\r'))
+            requested = value[0] - '0';
+        fclose(setting);
     }
+    g_gp_profile = vr_profile_select(eligible, kind, requested);
+    if (g_gp_profile && gp_external_fps()) {
+        out("VR: external FPS patch selected, leaving the experimental profile off for this launch\n");
+        g_gp_profile = VR_STOCK;
+    }
+    if (vr_profile_qssr(g_gp_profile) && !gp_taa_matches(pid, base)) {
+        out("VR: TAA code differs or unreadable, keeping the 60 FPS profile without QSSR\n");
+        g_gp_profile = VR_60;
+    }
+    g_gp_force_tv120 = g_gp_profile == VR_QSSR_40 && up_psp_forces_120hz();
+    FILE *f = fopen(GP_VR_LAUNCH_FILE, "w");
+    int saved = 0;
+    if (f) {
+        saved = fprintf(f, "%s\n%s\nprofile %d %u %d\n", kind ? "vr" : "flat", why, pid,
+                        eligible ? fw : 0u, g_gp_profile) > 0;
+        if (fclose(f) != 0)
+            saved = 0;
+    }
+    if (g_gp_profile && !saved) {
+        out("VR: could not save the profile for the module, keeping stock settings\n");
+        g_gp_profile = VR_STOCK;
+    }
+    if (g_gp_profile == VR_QSSR_40)
+        out("VR: 720p, 40 real + 80 generated on PS VR2 at 120 Hz requested, %s\n",
+            g_gp_force_tv120 ? "forced 120 Hz TV lock" : "headset pacing");
+    else if (g_gp_profile)
+        out("VR: 720p, 30 real + 30 generated on 120 Hz, QSSR %s\n",
+            g_gp_profile == VR_QSSR_60 ? "requested" : "off");
     return kind;
 }
 /* a PS Patch System entry switched on over any line of built-in patch i: its name into name */
@@ -362,6 +444,10 @@ static int gp_pssr_w(int p) { return p == 52 ? 1984 : 3840 * p / 100; }
 static int gp_pssr_h(int p) { return p == 52 ? 1116 : 2160 * p / 100; }
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
     int p = 0;
+    if (g_gp_profile) {
+        snprintf(id, cap, "res-720");
+        return 0; /* keep the saved resolution intact for STOCK */
+    }
     FILE *f = fopen(GP_VR_RES_FLAG, "r");
     if (f) {
         if (fscanf(f, "%d", &p) != 1)
@@ -479,7 +565,7 @@ int one_patch_game(int pid) {
     int64_t dms_mib = 0;
     const int model = gp_model(&dms_mib);
     static int said; /* this can run more than once for one launch (0 = not readable yet): say it once */
-    const int vr = gp_vr_launch(pid);
+    const int vr = gp_vr_launch(pid, base);
     char vr_on[400] = "", vr_off[200] = "", vr_pro_out[120] = "", vr_res[16] = "";
     const int vr_pssr = vr && gp_vr_res(model, vr_res, sizeof(vr_res), !said);
     const int keep = gp_keep_pssr() || vr_pssr;
@@ -527,6 +613,15 @@ int one_patch_game(int pid) {
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
+        /* These two patches belong exclusively to the 40 -> 120 VR profile.
+         * Do not change any of the user's saved flat-screen switches. */
+        if (strcmp(id, VR_40_ID) == 0 || strcmp(id, VR_40_TV_ID) == 0)
+            want[i] = g_gp_profile == VR_QSSR_40 && strcmp(id, g_gp_force_tv120 ? VR_40_TV_ID : VR_40_ID) == 0;
+        else if (g_gp_profile && want[i] && gp_is_fps(id)) {
+            if (!said)
+                out("game patches: %s left out for this VR profile\n", id);
+            want[i] = 0;
+        }
         if (want[i] && gp_is_fps(id) && fps++) {
             out("game patches: %s also switched on - only one frame-rate patch at a time, skipped\n", id);
             want[i] = 0;
@@ -768,7 +863,7 @@ int one_patch_game(int pid) {
     if (!n && !restore && !up_want) {
         out("game patches: none switched on\n");
         memset(g_gp_in, 0, sizeof(g_gp_in));
-        gp_write_state();
+        gp_write_state(pid);
         up_write_list();
         return 1;
     }
@@ -801,7 +896,10 @@ int one_patch_game(int pid) {
         if (already == p->nlines) {
             what = "already in place";
             g_gp_in[i] = 1;
-        } else if (orig + already != p->nlines)
+        } else if (g_gp_profile == VR_QSSR_40 && gp_is_fps(p->id) &&
+                   (orig != p->nlines || !stopped || proc_stopped(pid) != 1))
+            what = "SKIPPED: VR 40 needs all original sites and a stopped game";
+        else if (orig + already != p->nlines)
             what = "SKIPPED: the game's bytes differ (another build or another patch)";
         else {
             /* every line in 64-byte pieces (up_write: wr() refuses more), and all of it put back when one fails - a
@@ -838,7 +936,7 @@ int one_patch_game(int pid) {
                 break;
         }
     out("game patches: %d applied%s%s\n", applied, applied ? ": " : "", done);
-    gp_write_state();
+    gp_write_state(pid);
     up_write_list();
     return 1;
 }

@@ -595,6 +595,7 @@ static void menu_refresh(void)
 #if G6_VR
     s.no_headset = !vr_hmd_present();
     s.vr_pssr_launch = g_vr_pssr_launch;
+    s.base_profile = g_vr_profile_supported;
 #endif
     s.npresets = n;
     for (int k = 0; k < n && k < MD_MAX_VALS - 1; k++)
@@ -808,6 +809,7 @@ struct mvr_num
 };
 #define MVR_RES_FLAG VIVR_DIR "ps5-fg-vr-res" /* the VR render resolution (native/one/patches.inc gp_vr_res) */
 static const mvr_num MVR_NUM[] = {
+    {IT_VRPROFILE, VR_PROFILE_FLAG, VR_STOCK, VR_PROFILE_COUNT, {VR_STOCK, VR_60, VR_QSSR_60, VR_QSSR_40}},
     {IT_VRSHARP, VR_SHARP_FLAG, VR_SHARP_DEFAULT, 4, {0.0f, 0.35f, 0.7f, 1.0f}},
     {IT_VRLIFT, VR_GAMMA_FLAG, VR_GAMMA_DEFAULT, 4, {1.0f, 1.2f, 1.4f, 1.7f}},
     {IT_VRWHITE, VR_WHITE_FLAG, VR_WHITE_DEFAULT, 5, {100.0f, 150.0f, 200.0f, 300.0f, 400.0f}},
@@ -880,6 +882,8 @@ static int mvr_index(float x, const float *v, int n)
 /* a row's value with no switch: r.dflt, but the PSSR row's on a PS5 Pro is VR_PSSR_DEFAULT (no switch = PSSR 45 % there) */
 static float mvr_dflt(const mvr_num &r)
 {
+    if (r.id == IT_VRSCALE && g_vr_profile)
+        return 1.0f;
     return r.id == IT_VRPPSSR && g_menu_model == 2 ? (float)VR_PSSR_DEFAULT : r.dflt;
 }
 /* the Upscaler row picked (the pad thread, before the pages are rebuilt): the Render resolution row it shows gets its
@@ -956,6 +960,7 @@ static void mvr_graphics_reset(void)
     {
         g_ival[IT_VRPUPS] = 0;
         g_ival[IT_VRPRES] = 0;
+        g_ival[IT_VRPROFILE] = VR_STOCK;
     }
     g_ival[IT_DRAWDIST] = 0;
     g_ival[IT_VRPVOL] = 0;
@@ -1043,6 +1048,8 @@ static void mvr_write(void)
         g_mvr_last[r.id] = v;
         if (v < 0 || v >= r.n)
             continue;
+        if (r.id == IT_VRPROFILE)
+            flog(VIVR_DIR "ps5-worker.txt", "menu: VR profile %s selected for next launch\n", MD_IT[r.id].vals[v]);
         snprintf(s, sizeof(s), "%g", (double)r.v[v]);
         mvr_put(r.path, r.v[v] == mvr_dflt(r) ? nullptr : s);
     }

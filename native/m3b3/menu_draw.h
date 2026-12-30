@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "menu_font.h"
+#include "qssr_profile.h"
 
 #define MD_W 1024
 #define MD_H 1152
@@ -34,7 +35,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.2.4" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
+#define MD_VERSION "V0.3.0-ALPHA.1" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -121,6 +122,7 @@ enum
     IT_VRPEXPO,
     IT_VRPPRONE,
     IT_VRPHEAD,
+    IT_VRPROFILE, /* FW 13.60 base PS5 */
     IT_VRPUPS,  /* the VR upscaler, TAA / PSSR (a PS5 Pro): which of the next two rows the page shows (menu.inc
                  * mvr_upscaler_picked) */
     IT_VRPRES,  /* the VR render resolution with TAA: /data/vivr/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc
@@ -353,6 +355,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Stand still and double-tap Circle to lie down; again\nto get up.", false, true},
     {"▦", "GPU headroom", 3, {"AUTO", "OFF", "ON", "MIXED"},
      "Lowers RT shadows, shadow maps and reflections; BVH\ntoo without PSSR. AUTO: on, off at QUALITY.", false, true},
+    {"▦", "VR profile", VR_PROFILE_COUNT, {"STOCK", "60 FPS", "QSSR 30→60", "QSSR 40→120", "OTHER"},
+     "", false, true},
     {"▦", "Upscaler", 2, {"TAA", "PSSR"},
      "TAA: the game's own upscaling. PSSR (Pro default): AI\nupscaling, with live render resolution switches.", false, true},
     {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1116P", "1080P", "720P", "OTHER"},
@@ -431,6 +435,7 @@ struct md_state
 {
     int v[IT_COUNT]; /* the values; v[IT_PRESET] indexes preset_names */
     bool hdr;
+    bool base_profile;
     bool pro; /* a PS5 Pro: the PS5 Pro look row */
     bool no_headset; /* VR on but no PS VR2 connected (vr.inc vr_hmd_present): the flat main page */
     int vr_pssr_launch; /* this launch's VR PSSR scale in % (vr.inc g_vr_pssr_launch), 0: none */
@@ -481,6 +486,15 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             it.help = MD_HUD_HELP[v >= 0 && v <= HUD_OTHER ? v : 0];
         else if (id == IT_SAVE)
             it.help = s.save_help ? s.save_help : "";
+        else if (id == IT_VRPROFILE)
+        {
+            if (v == VR_QSSR_40)
+                it.help = "720P, 40 real + 80 generated at 120 Hz. Adds the\n40 FPS patch on restart. No TV setting needed.";
+            else if (v == VR_QSSR_60 || v == VR_60)
+                it.help = "720P, 30 real + 30 generated at 120 Hz. Each pair\nlasts two refreshes. Restart the game to apply.";
+            else
+                it.help = "STOCK uses your saved VR settings. Both QSSR\nprofiles use the same module. Restart to apply.";
+        }
         else if (id == IT_VRGPRESET)
             it.help = MD_VRGPRESET_HELP[v >= 0 && v <= 4 ? v : 4];
         else if (id == IT_VRPPSSR && s.vr_pssr_launch)
@@ -516,7 +530,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
 }
 /* the built pages from the values: rows that do not apply now are left out (the character guard runs with MOTION and
  * LSFG in SDR, LSFG's rows show with LSFG, "LSFG in HDR" in HDR only). While VR is on, the main page is the VR rows,
- * Tuning and Game patches: no Preset, Mode, generator, Sharpness or Color (the headset holds the game at 30 fps and has
+ * Tuning and Game patches: no Preset, Mode, generator, Sharpness or Color (the headset has its own pacing and
  * its own generator and picture; a preset's or Mode's 40 -> 120 is not for it) */
 static void md_build_pages(const md_state &s)
 {
@@ -553,7 +567,7 @@ static void md_build_pages(const md_state &s)
         gfx[ng++] = IT_PROLOOK;
     if (vr)
     {
-        /* the headset: no Preset or Mode (their frame rates, 40 -> 120, are not for it: it holds the game at 30), no
+        /* the headset: VR profile owns the headset cadence. No TV Preset or Mode, no
          * Tuning (the generator's rows stay as they are); Graphics and VR settings on the main page, the VR switch
          * and the headset's refresh on VR settings */
         /* Game patches are on no page in the headset for now (owner 2026-12-05: Peripherals in their place); their
@@ -587,7 +601,10 @@ static void md_build_pages(const md_state &s)
         vgfx[nvg++] = IT_VRGPRESET;
         vgfx[nvg++] = IT_VRPUPS;
     }
-    vgfx[nvg++] = vr_res;
+    if (s.base_profile)
+        vgfx[nvg++] = IT_VRPROFILE;
+    if (!vr_profile_select(s.base_profile, 1, s.v[IT_VRPROFILE]))
+        vgfx[nvg++] = vr_res;
     if (s.pro && s.v[IT_VRPUPS] == 1)
         vgfx[nvg++] = IT_VRPROSET;
     vgfx[nvg++] = IT_DRAWDIST;

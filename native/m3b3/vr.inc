@@ -77,6 +77,34 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_LOG VIVR_DIR "ps5-vr.txt"
 #define VR_LOG_PREV VIVR_DIR "ps5-vr-prev.txt" /* the launch before's VR_LOG (set aside at the module's start) */
 #define VR_TAN_DEFAULT 1.1f /* 95 degrees wide; not yet compared in real VR mode */
+#define VR_GAME_PATCHES_FILE VIVR_DIR "ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
+static bool g_vr_profile_supported;
+static void vr_profile_init()
+{
+    char launch[256];
+    if (sw_read_file(VIVR_DIR "ps5-fg-vr-launch.txt", launch, sizeof(launch)) <= 0)
+        return;
+    const char *line = strstr(launch, "\nprofile ");
+    int pid, mode;
+    unsigned fw;
+    if (!line || sscanf(line, " profile %d %u %d", &pid, &fw, &mode) != 3 || pid != getpid())
+        return;
+    g_vr_profile_supported = vr_profile_supported(fw, sceKernelGetDirectMemorySize());
+    g_vr_profile = vr_profile_select(g_vr_profile_supported, strncmp(launch, "vr\n", 3) == 0, mode);
+    if (g_vr_profile == VR_QSSR_40)
+    {
+        /* Do not run 40 fps on a fixed 1/30 simulation step. The loader
+         * reads back the code sites. Only the data word is readable here. */
+        char state[2048];
+        int owner = -1;
+        const bool current = sw_read_file(VR_GAME_PATCHES_FILE, state, sizeof(state)) > 0 &&
+                             sscanf(state, "# pid %d", &owner) == 1 && owner == pid;
+        const bool applied = current && (strstr(state, "\n" VR_40_ID "\n") || strstr(state, "\n" VR_40_TV_ID "\n"));
+        g_vr_profile = vr_profile_confirm(g_vr_profile, applied, *GT_STEP == GT_STEP_PATCHED);
+        if (g_vr_profile != VR_QSSR_40)
+            flog(VIVR_DIR "ps5-worker.txt", "QSSR 40: no verified game timing for this launch, using 30 -> 60\n");
+    }
+}
 #define VR_MODE_90HZ UINT64_C(0x2000c)
 #define VR_MODE_120HZ UINT64_C(0x2000f)
 #define VR_HZ_FLAG VIVR_DIR "ps5-fg-vr-hz" /* the headset's refresh: 120, else 90; read when the output starts */
@@ -343,6 +371,9 @@ static bool g_vr_fp_patch = false; /* the "First person" patch (fp-toggle) is in
 #define VR_EYES 7 /* eye-pair slots, one per frame in turn: 7 keep a queued frame's slot (vr_enqueue_block) */
 #define VR_HMD2_RESERVE (UINT64_C(160) << 20) /* left free by the eye buffer: Hmd2's 32 + 1 + 96 MiB at output start */
 #define VR_NBUF (VR_EYE_BASE + VR_EYES)
+/* Six slots still hold three whole blocks at two pairs per block.
+ * Keep the seventh for the existing three-pair planner. */
+static inline unsigned vr_eye_slots() { return vr_profile_half_rate(g_vr_profile) ? 6u : VR_EYES; }
 #define VR_EYE_SCALE_FLAG VIVR_DIR "ps5-fg-vr-eye-scale" /* eye image resolution, 1.0 .. 1.5 (bigger = sharper); read once at stereo init */
 #define VR_EYE_SCALE_DEFAULT 1.4f /* console 2026-12-10: 1.40 (573 MiB) fits with and without Pro mode, the club at 90 flips */
 
@@ -599,7 +630,6 @@ static VkDescriptorSet g_vr_st_real[3] = {};   /* [frame count % 3] */
 extern "C" int64_t sceKernelGetDirectMemorySize(void); /* libkernel: tells a Pro from a base PS5 */
 extern "C" int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, uint32_t *prot) __attribute__((weak));
 #define VR_UIDESC_FILE VIVR_DIR "ps5-fg-uidesc.txt"
-#define VR_GAME_PATCHES_FILE VIVR_DIR "ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
 static uint32_t g_vr_ui_words[8] = {0xfbdfda00u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu,
                                     0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe1d8u};
 static VkImageView g_vr_ui_view = VK_NULL_HANDLE;
@@ -795,7 +825,7 @@ static uint32_t *g_vr_say = nullptr;
 #define VR_PANEL_Y (-0.04f)   /* its centre's tangent y, a little below straight ahead */
 static uint32_t *g_vr_panel = nullptr;
 /* the Sense controllers drawn in the headset (sense.inc sense_hands_fill): after the panel in the eye buffer,
- * vrstereo.comp binding 10 (hands_at). One slot of VR_HANDS_SLOT_WORDS per eye texture slot (frame % VR_EYES), filled
+ * vrstereo.comp binding 10 (hands_at). One slot of VR_HANDS_SLOT_WORDS per eye texture slot (frame % vr_eye_slots()), filled
  * when the pair is recorded with that pair's render pose, so a slot lives as long as its eye texture */
 #define VR_HANDS_SLOT_WORDS 32u
 #define VR_HANDS_WORDS (VR_EYES * VR_HANDS_SLOT_WORDS)
@@ -1035,6 +1065,7 @@ struct vr_qe
 static vr_qe g_vr_queue[VR_QUEUE];
 static volatile uint32_t g_vr_q_head = 0, g_vr_q_tail = 0;
 static volatile uint64_t g_vr_drawn_end = 0; /* frames below this have run on the GPU (queued blocks) */
+static uint64_t g_vr_unique, g_vr_repeats;
 static uint64_t g_vr_q_dropped = 0, g_vr_q_holds = 0, g_vr_q_trims = 0, g_vr_q_stale = 0;
 static volatile uint64_t g_vr_gpu_wait_ns = 0, g_vr_gpu_waits = 0; /* the present thread's waits for blocks' GPU work */
 /* does Hmd2 miss refreshes because our block, copied into GTA's stream without a suspend point, holds the GPU? In busy
@@ -1073,7 +1104,7 @@ static bool vr_dequeue(vr_qe *out)
         /* the producer drops the oldest of a full queue the same way: whoever moves the head owns the entry */
         if (!__atomic_compare_exchange_n(&g_vr_q_head, &h, h + 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
             continue;
-        if (e.frame + VR_EYES < __atomic_load_n(&g_vr_drawn_end, __ATOMIC_ACQUIRE))
+        if (e.frame + vr_eye_slots() < __atomic_load_n(&g_vr_drawn_end, __ATOMIC_ACQUIRE))
         {
             g_vr_q_stale++;
             continue;
@@ -1217,7 +1248,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     lsfg_heap_scope(-1);
     /* the eye image resolution, read once at module init (a change applies at GTA's next start): bigger = sharper.
      * Hmd2 takes its 129 MiB (32 + 1 + 96) after this, at output start: leave it room (vr_log_free_dmem below) */
-    vr_compute_eye_geom(vr_read_number(VR_EYE_SCALE_FLAG, VR_EYE_SCALE_DEFAULT, 1.0f, 1.5f));
+    vr_compute_eye_geom(vr_read_number(VR_EYE_SCALE_FLAG, g_vr_profile ? 1.0f : VR_EYE_SCALE_DEFAULT, 1.0f, 1.5f));
     /* the eye buffer (one dedicated host-visible allocation, its mapping = GPU address, 256-byte aligned) and the
      * landing marks (GPU-only, phase 0 -> phase 1). A failed allocation steps the scale down by 0.05 to 1.0: the
      * largest that fits (1.25's 457 MiB did, 1.4's 573 MiB did not, console 2026-12-05). */
@@ -1230,13 +1261,13 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     VmaAllocation eye_alloc = VK_NULL_HANDLE, land_alloc = VK_NULL_HANDLE;
     while (ok)
     {
-        eye_bytes = (VkDeviceSize)g_vr_eye_bytes * VR_EYES;
+        eye_bytes = (VkDeviceSize)g_vr_eye_bytes * vr_eye_slots();
         say_off = (eye_bytes + 255u) & ~(VkDeviceSize)255u;
         panel_off = (say_off + VR_SAY_WORDS * 4u + 255u) & ~(VkDeviceSize)255u;
         hands_off = (panel_off + VR_PANEL_WORDS * 4u + 255u) & ~(VkDeviceSize)255u;
         flog(VR_LOG, "stereo: eye images %ux%u (scale %.2f), slot %llu MiB, %u slots = %llu MiB\n",
              (unsigned)g_vr_eye_w, (unsigned)g_vr_eye_h, (double)g_vr_eye_scale, (unsigned long long)(g_vr_eye_bytes >> 20),
-             (unsigned)VR_EYES, (unsigned long long)(eye_bytes >> 20));
+             vr_eye_slots(), (unsigned long long)(eye_bytes >> 20));
         vr_log_free_dmem("before eye buffer");
         VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.size = hands_off + VR_HANDS_WORDS * 4u;
@@ -1301,7 +1332,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
      * every slot, flushed to memory for the GPU and Hmd2 */
     if (ok)
     {
-        for (uint32_t s = 0; s < VR_EYES; s++)
+        for (uint32_t s = 0; s < vr_eye_slots(); s++)
             for (uint32_t y = 0; y < g_vr_eye_h; y++)
                 for (uint32_t band = 0; band < 3u; band++)
                 {
@@ -3252,6 +3283,14 @@ static vr_plan vr_plan_block(uint64_t now)
         g_vr_plan_n[1]++;
         return p;
     }
+    if (g_vr_profile)
+    {
+        /* At 40 fps each real frame spans three 120 Hz refreshes. The
+         * two 30 fps profiles instead hold each pair for two refreshes. */
+        p.n = vr_profile_times(g_vr_profile, p.t);
+        g_vr_plan_n[p.n]++;
+        return p;
+    }
     if (g_vr_cursor <= b0)
         g_vr_cursor = b0 + 1u;
     const double span = (double)(now - b0);
@@ -3500,7 +3539,8 @@ static bool vr_record_begin(uint64_t seq)
     /* the HUD pulled in: not while paused - the pause menu's layer is see-through over the world GTA draws again
      * behind it, so vrstereo.comp's ui_menu (opaque at 3 of 8 points) missed it and its side strips were drawn again
      * inside the view, the menu's lists twice (owner 2026-12-11); the map is opaque and ui_menu still covers it */
-    pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped && !g_vr_paused ? 2u : 0u) |
+    const bool steady = g_fg_stab_seq == seq && pc.rw <= g_fg_stab_w && pc.rh <= g_fg_stab_h;
+    pc.stab = (steady ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped && !g_vr_paused ? 2u : 0u) |
               (g_vr_hud_pull << 8);
     { /* the aiming eye (VR_AIM_EYE_FLAG): pc.stab bits 2-7, signed, +31 = all of the disparity in the left eye (the
        * right one sees the frame as drawn), -31 the reverse; eased over VR_AIM_EYE_EASE_NS. Not bits 16-31: tilt
@@ -3607,7 +3647,7 @@ static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phas
     blk_stage(kind);
 }
 
-/* the next frame's eye pair, into its slot (frame % VR_EYES): from generated frame `gen` (its output image and
+/* the next frame's eye pair, into its slot (frame % vr_eye_slots()): from generated frame `gen` (its output image and
  * per-time depth: read before the generator's next round overwrites them), or the real frame (gen < 0: its ring
  * image and the dilated snapshot), at content time t (1 = the real frame). Its number; its render pose is the
  * block's at t (g_vr_frame_pose): B's when the generator kept B's head orientation (vr_block_head). */
@@ -3623,7 +3663,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         g_fg_head.applied && !turn ? g_vr_pose_cur : vr_pose_lerp(g_vr_pose_prev, g_vr_pose_cur, t);
     vr_stereo_push pc = g_vr_block_pc;
     VkDescriptorSet set = gen >= 0 ? g_vr_st_gen[gen][target & 1u] : g_vr_st_real[g_fg_block_count % 3];
-    pc.slot = (uint32_t)(frame % VR_EYES);
+    pc.slot = (uint32_t)(frame % vr_eye_slots());
     if (g_vr_hands)
     { /* the controllers, in this pair's render pose's frame, where they are when it shows: the pairs show a refresh
        * apart, the real frame (t = 1) last, so a pair at t shows (1 - t) of the block's span before it */
@@ -4071,7 +4111,7 @@ static bool vr_output_start(void)
         else
             flog(VR_LOG, "output: rectilinear eye images (VR_WARP_FLAG)\n");
     }
-    g_vr_hz = vr_read_number(VR_HZ_FLAG, 90.0f, 90.0f, 120.0f) >= 119.0f ? 120u : 90u;
+    g_vr_hz = g_vr_profile ? 120u : vr_read_number(VR_HZ_FLAG, 90.0f, 90.0f, 120.0f) >= 119.0f ? 120u : 90u;
     const uint64_t vr_mode = g_vr_hz == 120u ? VR_MODE_120HZ : VR_MODE_90HZ;
     vr_av_gate(false); /* without it EnableVrMode is refused (0x80290019) and the headset stays cinematic */
     const int erc = g_vr.rep_enable(vr_mode);
@@ -4089,7 +4129,7 @@ static bool vr_output_start(void)
     memset(g_vr_layer, 0, sizeof(g_vr_layer));
     memset(g_vr_sets, 0, sizeof(g_vr_sets));
     memset(g_vr_bufs, 0, sizeof(g_vr_bufs));
-    const int nbuf = g_vr_eye ? VR_NBUF : VR_EYE_BASE;
+    const int nbuf = g_vr_eye ? VR_EYE_BASE + vr_eye_slots() : VR_EYE_BASE;
     for (int b = 0; b < nbuf; b++)
     {
         const bool eye = b >= VR_EYE_BASE;
@@ -4118,7 +4158,9 @@ static bool vr_output_start(void)
     const int32_t rrc = sceVideoOutRegisterBuffers2(vh, 0, 0, g_vr_bufs, nbuf, g_vr_attr, 0x10, nullptr);
     const int32_t crc = rrc == 0 ? sceVideoOutConfigureOutput(vh, vr_mode, nullptr, nullptr, nullptr) : -1;
     {
-        const float hz = (float)g_vr_hz, fps = vr_read_number(VR_FPS_FLAG, hz / 3.0f, 20.0f, hz);
+        const float hz = (float)g_vr_hz;
+        const float fps = g_vr_profile ? (float)vr_profile_fps(g_vr_profile)
+                                       : vr_read_number(VR_FPS_FLAG, hz / 3.0f, 20.0f, hz);
         g_vr_game_period = crc == 0 ? NS_TO_TSC((uint64_t)(1e9f / fps)) : 0;
         flog(VR_LOG, "output: %u Hz, the game held to %.1f fps\n", (unsigned)g_vr_hz, (double)fps);
     }
@@ -4127,8 +4169,9 @@ static bool vr_output_start(void)
          "%p, eye pairs %p%s\n",
          (unsigned)erc, (int)vh, nbuf, (unsigned)rrc, (unsigned)crc, (void *)g_our_bufs[0], (void *)g_our_bufs[1],
          (void *)g_our_bufs[2], (void *)g_our_bufs[3], (void *)g_vr_eye, swap_rb ? ", red/blue swapped" : "");
-    if (rrc != 0)
+    if (rrc != 0 || (g_vr_profile && (erc != 0 || crc != 0)))
     {
+        g_vr_game_period = 0;
         sceVideoOutClose(vh);
         g_vr.rep_disable();
         g_vr_mode_on = false;
@@ -4492,6 +4535,15 @@ static void vr_timing_log(void)
     static uint64_t s_holds = 0, s_skips = 0, s_wait_ns = 0, s_waits = 0;
     const uint64_t holds = g_vr_q_holds, skips = g_vr_plan_skips, wait_ns = g_vr_gpu_wait_ns, waits = g_vr_gpu_waits;
     const double wait_ms = waits > s_waits ? (double)(wait_ns - s_wait_ns) / 1e6 / (double)(waits - s_waits) : 0.0;
+    if (g_vr_profile)
+    {
+        static uint64_t prev_unique, prev_repeats;
+        flog(VR_LOG, "%u fps: dequeued %llu new pairs, %llu planned repeats since last sample\n",
+             vr_profile_half_rate(g_vr_profile) ? 60u : 120u,
+             (unsigned long long)(g_vr_unique - prev_unique), (unsigned long long)(g_vr_repeats - prev_repeats));
+        prev_unique = g_vr_unique;
+        prev_repeats = g_vr_repeats;
+    }
     flog(VR_LOG, "timing: flipped %llu (skipped %llu, no new flip %llu) | flipped - predicted %.2f +- %.2f ms [%.2f, "
          "%.2f], taken late > 2 ms %u, > 5 ms %u | predicted - begin [%.1f, %.1f] ms | flips pending <= %d | queue "
          "%u..%u, trims %llu | phase %u us | camera pose %s, longest %u us | holds %llu skips %llu, GPU wait %.1f ms a "
@@ -4665,7 +4717,7 @@ static void vr_grab_frame(bool pair, uint64_t frame, const vr_pose &rp, uint64_t
     if (!g_vr_grab_armed || !pair || !g_vr_eye)
         return;
     vr_grab_hdr *const h = (vr_grab_hdr *)g_vr_grab;
-    const uint8_t *const slot = g_vr_eye + (size_t)(frame % VR_EYES) * g_vr_eye_bytes;
+    const uint8_t *const slot = g_vr_eye + (size_t)(frame % vr_eye_slots()) * g_vr_eye_bytes;
     uint8_t *dst = g_vr_grab + sizeof(vr_grab_hdr) + (size_t)g_vr_grab_n * 2u * VR_GRAB_H * VR_GRAB_W * 4u;
     for (int e = 0; e < 2; e++)
         for (uint32_t y = 0; y < VR_GRAB_H; y++, dst += VR_GRAB_W * 4u)
@@ -4694,8 +4746,14 @@ static void vr_frame(uint64_t frame)
 {
     g_vr_frames++;
     static vr_qe s_last = {}; /* the pair on show: its render pose */
-    if (vr_dequeue(&s_last))
-        __atomic_store_n(&g_vr_latest, VR_EYE_BASE + (int32_t)(s_last.frame % VR_EYES), __ATOMIC_RELEASE);
+    /* Keep reprojection, prediction and tracking running on every physical refresh. */
+    if (vr_profile_repeat(g_vr_profile, frame))
+        g_vr_repeats++;
+    else if (vr_dequeue(&s_last))
+    {
+        g_vr_unique++;
+        __atomic_store_n(&g_vr_latest, VR_EYE_BASE + (int32_t)(s_last.frame % vr_eye_slots()), __ATOMIC_RELEASE);
+    }
     else
         g_vr_q_holds += g_fg_on;
     const int32_t b = __atomic_load_n(&g_vr_latest, __ATOMIC_ACQUIRE);

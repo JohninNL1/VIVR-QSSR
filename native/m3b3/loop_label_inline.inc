@@ -456,11 +456,19 @@ static void blk_stage(blk_kind kind); /* vr.inc */
 static inline void blk_stage(blk_kind) {}
 #endif
 
+#define GT_STEP ((const volatile uint32_t *)(uintptr_t)0x0afab4a0ull) /* the game's frame step (data, RW segment) */
+#define GT_STEP_STOCK 0x3d088889u   /* 1/30 s: as shipped */
+#define GT_STEP_PATCHED 0x39aec33eu /* what every frame-rate patch writes there (game_patches.h, the XML's) */
+
 #include "dcbprobe.inc" /* one-shot dump of the game's frame command buffer (/data/vivr/ps5-fg-dcbdump; upstream PR #138) */
 #if G6_MVVIEW
 #include "mvview.inc" /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
 #endif
 #if G6_MVFG
+#if G6_VR
+#include "qssr_profile.h"
+static int g_vr_profile;
+#endif
 #include "mvfg.inc" /* motion-vector frame generation (item 51), the default generator; /data/vivr/ps5-fg-lsfg picks LSFG */
 #if G6_FSR3
 #include "fsr3.inc" /* AMD FidelityFX FSR 3.1 (OF + Frame Interpolation); /data/vivr/ps5-fg-fsr3 or menu Generator -> FSR3 */
@@ -645,9 +653,6 @@ static uint64_t fit_vblank(int32_t handle, int n, int32_t *rc_out)
  * bring-up, so it holds whoever applied the patch - the game's code itself cannot be read from inside the game (its
  * text is execute-only). The real-frame period is then never shorter than the game's frame: frame generation OFF
  * keeps the game's pace. */
-#define GT_STEP ((const volatile uint32_t *)(uintptr_t)0x0afab4a0ull) /* the game's frame step (data, RW segment) */
-#define GT_STEP_STOCK 0x3d088889u   /* 1/30 s: as shipped */
-#define GT_STEP_PATCHED 0x39aec33eu /* what every frame-rate patch writes there (game_patches.h, the XML's) */
 static uint32_t g_game_fps = 0; /* the game's frame rate to keep; 0 = free (no cap of ours) */
 static const char *g_game_fps_why = "not read yet";
 static uint32_t g_game_step = 0;
@@ -662,6 +667,10 @@ static void game_fps_read(void)
         g_game_fps = 30, g_game_fps_why = "no frame-rate patch: the game steps its world per frame, timed for 30 fps";
     else if (g_game_step != GT_STEP_PATCHED)
         g_game_fps = 0, g_game_fps_why = "its frame step holds a value this build does not know - no cap of ours";
+#if G6_VR
+    else if (g_vr_profile == VR_QSSR_40)
+        g_game_fps = 40, g_game_fps_why = "QSSR 40: verified VI-Patch timing, three headset refreshes per real frame";
+#endif
     else if (data_flag(VIVR_DIR "ps5-fg-patch-fps-40"))
         g_game_fps = 40, g_game_fps_why = "40 LOCK: the game measures its frame time, kept at 40";
     else if (data_flag(VIVR_DIR "ps5-fg-patch-120hz") && !data_flag(VIVR_DIR "ps5-fg-patch-fps-unlock") &&
@@ -1368,6 +1377,9 @@ static void present_now(const present_job &j)
 
 /* the game's frame into the ring image on the GPU, first in each block (copyin.inc, upstream a788fb3) */
 #include "copyin.inc"
+#if G6_VR
+#include "qssr.inc"
+#endif
 
 /* the jobs the worker queues for the present thread: a frame, its ring image, and its chain slot */
 struct frame_job
@@ -2004,10 +2016,12 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
         if (g_last_flip_tsc != 0)
         {
 #if G6_VR
-            /* VR mode: the headset's rate / 3, on the VR port's vblank grid (vr.inc, vr_game_due) */
-            const uint64_t due = g_vr_game_period ? vr_game_due(g_last_flip_tsc) : g_last_flip_tsc + g_period_ticks;
+            /* The VR period is independent of the TV mirror, including the late-frame threshold. */
+            const uint64_t period = g_vr_game_period ? g_vr_game_period : g_period_ticks;
+            const uint64_t due = g_vr_game_period ? vr_game_due(g_last_flip_tsc) : g_last_flip_tsc + period;
 #else
-            const uint64_t due = g_last_flip_tsc + g_period_ticks;
+            const uint64_t period = g_period_ticks;
+            const uint64_t due = g_last_flip_tsc + period;
 #endif
             if (now < due)
             {
@@ -2020,7 +2034,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 /* build 13: a frame that is a little late keeps its place on the 40 fps grid, so the next one may come
                  * sooner and the average stays 40 while the game has time to spare (before, every late frame moved the
                  * grid: 39.2 fps with 5 ms to spare). More than half a period late: start a new grid. */
-                g_last_flip_tsc = (now - due) < g_period_ticks / 2 ? due : now;
+                g_last_flip_tsc = (now - due) < period / 2 ? due : now;
         }
         else
             g_last_flip_tsc = now;
