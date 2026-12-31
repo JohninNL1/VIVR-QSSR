@@ -19,7 +19,7 @@ DEV.6 exposes the two approaches for comparison and does not claim a new hybrid 
 
 ## What was measured
 
-On the base PS5, DEV.4 at 900p → 1440p with two generated pairs per game frame missed
+On the base PS5, v0.3.0-dev.4 at 900p → 1440p with two generated pairs per game frame missed
 the 25 ms target. The measured first-person cycle was about 33.9 ms. Across the 22 timing
 intervals the medians were 3.44 ms for MOTION from snapshot through resolves, 4.18 ms
 for stereo marks and warps and 0.19 ms for copy-in. The median whole block was 7.83 ms.
@@ -62,7 +62,7 @@ requested time and fills gaps. Stereo uses that field and the depth history. The
 colour target does not create a 1440p geometry buffer. At 720p input, edge detail and
 disocclusions still depend on 1280 × 720 geometry.
 
-The DEV.4 log confirmed 1600 × 900 motion and the expected input formats for accepted
+The v0.3.0-dev.4 log confirmed 1600 × 900 motion and the expected input formats for accepted
 calls. The early snapshot hook present in that build only worked for PSSR and was not
 hooked in the QSSR session. An enabled preference log was insufficient evidence. DEV.6
 removes this hook. The prior capture did not check in-frame texture lifetime.

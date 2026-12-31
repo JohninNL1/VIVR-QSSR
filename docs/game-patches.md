@@ -457,7 +457,7 @@ Hardware acceptance remains open. DEV.6 omits the Pro and PSSR presets from the 
 list and retains the compatibility patch that disables PSSR.
 The sharper option uses 900/2160 and 1440/2160 (`res-qssr-900`, floats `5555d53e` and `abaa2a3f`).
 It targets a 200 × 113 render grid and 320 × 180 resolve grid.
-DEV.4 missed the 25 ms target with 900p input, averaging 33.9 ms in first person.
+v0.3.0-dev.4 missed the 25 ms target with 900p input, averaging 33.9 ms in first person.
 The new `res-qssr-720x2` combines `abaaaa3e` (720/2160) and `abaa2a3f` (1440/2160)
 at the same checked site. The expected grids are 160 × 90 and 320 × 180. The existing 720p
 option would also reduce output to 1080p. This separate choice retains the 1440p scene target

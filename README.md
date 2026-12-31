@@ -9,9 +9,9 @@ eye images and an in-headset menu. This fork of [VIVR](https://github.com/thenay
 targets **base PS5 and PS5 Slim on firmware 13.60** with **PPSA38500 version 01.002.001**.
 PS5 Pro and other firmware or game versions are unsupported.
 
-**[Earlier prerelease v0.3.1-dev.2](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.2)**
+**[Download v0.3.1-dev.4 (prerelease)](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.4)**
  · [Install](#install) · [Prepare your QSSR module](docs/qssr.md#prepare-the-qssr-module)
- · [Settings](docs/SETTINGS.md) · [Hardware results](docs/dev7-inputs.md)
+ · [Settings](docs/SETTINGS.md) · [Hardware results](docs/qssr.md#dev4-tv-picture-and-presentation-cost)
 
 ## Start here
 
@@ -27,14 +27,16 @@ TV output and external FPS and resolution patches off.
 | More game-frame time, 30→60 | 30 | BLEND 60 |
 | No interpolation at 30 fps | 30 | OFF |
 
-**Development build only.** At 720p → 1440p, **Graphics → QSSR settings → QSSR picture**
+**New in DEV.4.** Use **VR picture → TV picture → OFF** to skip the TV copy during stereo play.
+The TV stays black while the headset menu remains available. ON is the default.
+
+At 720p → 1440p, **Graphics → QSSR settings → QSSR picture**
 offers ENHANCED and CONTROL. ENHANCED uses Balanced texture detail, scene exposure measurement,
 reversed depth, matched jitter, 15% scene sharpening and 50% eye sharpening. CONTROL restores
 the earlier reconstruction settings. Relaunch VI after changing these rows.
-The published DEV.2 build fell back to TAA with automatic exposure. DEV.3 fixes that
-failure. See [the comparison guide](docs/qssr.md#720p--1440p-picture-controls).
+This release fixes the automatic exposure fallback to TAA in v0.3.1-dev.2. See [the comparison guide](docs/qssr.md#720p--1440p-picture-controls).
 
-**Development build only.** [4K TEST](docs/qssr.md#experimental-720p--4k) adds 720p → 2160p under
+**Experimental.** [4K TEST](docs/qssr.md#experimental-720p--4k) adds 720p → 2160p under
 **Graphics → QSSR settings → QSSR target**. It applies on relaunch. The v0.3.0 release
 does not include this option. The default stays at 1440p.
 
@@ -45,15 +47,17 @@ Upgrading from alpha.1 requires the [VI-compatible module](docs/qssr.md#prepare-
 Hold the **touchpad for 0.6 seconds** and open **Graphics → QSSR settings**. Close and relaunch
 the game to apply changes. To recenter, face forward and **hold Options for 0.6 seconds**.
 
-**What we measured.** The DEV.7 test on a base PS5 averaged **39.21 game fps** at 720p → 1440p
+**What we measured.** The v0.3.0-dev.7 test on a base PS5 averaged **39.21 game fps** at 720p → 1440p
 with generation **OFF**. The player reported more comfort and less ghosting at night in the headset.
-In [DEV.3 testing](docs/qssr.md#dev3-console-comparison) with BLEND 60, the enhanced default
-averaged 38.33 game fps. Sustained 60-pair delivery and image quality remain unverified.
+With BLEND 60, [DEV.4 testing](docs/qssr.md#dev4-tv-picture-and-presentation-cost) measured
+37.81 game fps with TV picture ON and 38.30 with it OFF. Skipping the copy cut presentation
+work, but the game rate varied with the scene. Sustained 60-pair delivery remains unverified.
 
 > **Exit stability is unresolved.** The console became unreachable after an automated VI close
-> in the CONTROL test. The cause is unknown. Avoid repeated automated launches and closes.
+> in an earlier CONTROL test. The launcher now waits 30 seconds before rearming. The console
+> stayed reachable after five test exits. The original cause remains unknown.
 
-> **Experimental VR software.** An earlier 900p → 1440p build targeting 40→120 produced a
+> **Experimental VR software.** The older v0.3.0-dev.4 build at 900p → 1440p targeting 40→120 produced a
 > blackout and shaking. The cause remains unresolved. Stop using the headset if the picture
 > blacks out or becomes unstable.
 
@@ -131,7 +135,7 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Install
 
-Download [the v0.3.1-dev.2 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.2).
+Download [the v0.3.1-dev.4 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.4).
 Use the matching source archive for the module preparation helper. Verify the ELF downloads
 against `SHA256SUMS`. With the game closed, [prepare your own QSSR module](docs/qssr.md#prepare-the-qssr-module)
 and copy the verified **930,266-byte** VI package to `/data/vivr/libScePsmlMfsr2b.prx`.
@@ -156,7 +160,7 @@ changing anything. To stay on the TV with the headset on, set **VR headset** OFF
 on the TV. Give the console at least 20 seconds after closing the game before replacing a resident
 launcher. Never replace a payload during gameplay.
 
-The development launcher waits 30 seconds after VI exits before arming again.
+The v0.3.1-dev.4 launcher waits 30 seconds after VI exits before arming again.
 If another title is running then, it waits until the display is free. Before a quick
 relaunch, check for a new `frame generation armed` line in `/data/vivr/ps5-fg-auto.txt`.
 A launch during that wait can miss frame generation and VR. The first launch after

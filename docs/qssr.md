@@ -62,7 +62,7 @@ unrecognized commands. QSSR resumed automatically. The median of 62 GPU timestam
 The run also recorded late flips, queue holds and trims. The result demonstrates GPU execution.
 It does not establish a stable frame rate in every scene, visual quality or a speedup over TAA.
 
-**DEV.4, QSSR 40→120 at 900p → 1440p failed the headset test.** The player reported a blackout
+**v0.3.0-dev.4, QSSR 40→120 at 900p → 1440p failed the headset test.** The player reported a blackout
 followed by shaking. Keep 30→60 as the baseline. The 720p → 1080p option remains unverified.
 
 The headset-paced 40 fps patch applied at all five sites. Motion and depth used 1600 × 900,
@@ -82,7 +82,7 @@ failure. These counters do not identify the cause of the blackout.
 ## Prepare the QSSR module
 
 **Bring your own `libScePsmlMfsr2b.prx`.** Both QSSR profiles use this exact base PS5 module.
-The [v0.3.1-dev.2 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.2) contains no PRX. The helper uses your local file and never downloads the module.
+The [v0.3.1-dev.4 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.4) contains no PRX. The helper uses your local file and never downloads the module.
 The original file and the installable copy have the same name. Identify yours by size and SHA-256.
 
 | File | Bytes | SHA-256 |
@@ -286,7 +286,7 @@ eye guard bands, a camera cut and missing motion history. A moving edge with fou
 of disparity landed at x=38/34 and then 36/32 in the left/right 64 × 32 test views
 in both SDR and packed HDR, with both new paths. These checks cover shader math.
 PS5 compilation at run time, QSSR dispatch, visual stability and frame times remain unverified
-for this mode. The cause of the DEV.4 blackout is still unknown.
+for this mode. The cause of the v0.3.0-dev.4 blackout is still unknown.
 
 ## What runs
 
@@ -359,7 +359,7 @@ visible for at least six seconds before measuring. Enable `/data/vivr/ps5-fg-vr-
    Enable `/data/vivr/ps5-fg-vr-timing` before launch for the comparison.
 4. Hold render and target sizes fixed. Compare OFF, BLEND 60 and WARP 60 at the same game rate.
    Change game rate separately. Check real frame times against 25 ms at 40 fps or 33.33 ms at 30 fps.
-   Record dropped pairs and camera motion alongside visible artifacts. The DEV.4 instability is unresolved.
+   Record dropped pairs and camera motion alongside visible artifacts. The v0.3.0-dev.4 instability is unresolved.
 5. Check missing-module fallback, then restore STOCK and verify ordinary VR and a flat launch.
 
 If the worker reports a layout mismatch, retain its input formats, target size, packet sequence and grid
@@ -374,7 +374,7 @@ trace reached the next loader process start but did not show its first startup
 message. The close event and the nonzero unregister result also occurred on
 successful exits. No kernel panic was captured.
 
-The development launcher leaves the same DEV.3 game payload untouched and waits
+The exit test used the unchanged DEV.3 game payload and a launcher that waits
 30 seconds before checking for another foreground title and rearming. Three
 successive Control sessions stayed reachable through the 55-second observation
 window. The new loader entered its normal waiting state each time. The third
