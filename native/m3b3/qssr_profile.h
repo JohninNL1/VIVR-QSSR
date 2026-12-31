@@ -9,7 +9,37 @@ enum { VR_STOCK, VR_60, VR_QSSR_60, VR_QSSR_40, VR_PROFILE_COUNT };
 #define VR_GEN_FLAG VIVR_DIR "ps5-fg-vr-qssr-gen"
 #define VR_900_HD_ID "res-qssr-900hd"
 #define VR_40_FG_FLAG VIVR_DIR "ps5-fg-vr-qssr-fg"
+/* Base 2x quality controls. All are latched at launch. */
+#define VR_Q_QUALITY VIVR_DIR "ps5-fg-vr-qssr-quality"
+#define VR_Q_MIP VIVR_DIR "ps5-fg-vr-qssr-mip"
+#define VR_Q_EXPOSURE VIVR_DIR "ps5-fg-vr-qssr-exposure"
+#define VR_Q_DETAIL VIVR_DIR "ps5-fg-vr-qssr-detail"
+#define VR_Q_EYE VIVR_DIR "ps5-fg-vr-qssr-eye"
+#define VR_Q_JITTER VIVR_DIR "ps5-fg-vr-qssr-jitter"
+#define VR_Q_INPUT VIVR_DIR "ps5-fg-vr-qssr-input"
+#define VR_Q_HISTORY VIVR_DIR "ps5-fg-vr-qssr-history"
+enum { VR_MIP_STOCK, VR_MIP_BALANCED, VR_MIP_AUTO };
+enum { VR_INPUT_LINEAR, VR_INPUT_REVERSED, VR_INPUT_NATIVE };
 #define VR_720_X2_ID "res-qssr-720x2"
+#define VR_720_X3_ID "res-qssr-720x3"
+/* PS5_QSSRProbe on base hardware, 2026-12-30: profile 0, 3840x2160,
+ * both colour spaces. 162.5625 MiB aligned to 64 KiB. */
+#define VR_QSSR_4K_BYTES 0x0a290000ULL
+enum { VR_TARGET_1440, VR_TARGET_1080, VR_TARGET_4K, VR_TARGET_COUNT };
+/* The menu's input rows are AUTO, 720, 900 and 1116, in that order.
+ * The last changed row wins. Prefer the explicit input on file conflicts. */
+static inline int vr_target_for_input(int input, int output)
+{
+    if ((output == VR_TARGET_1080 && input == 3) || (output == VR_TARGET_4K && input > 1))
+        return VR_TARGET_1440;
+    return output;
+}
+static inline int vr_input_for_target(int input, int output)
+{
+    if (output == VR_TARGET_4K && input > 1)
+        return 1;
+    return output == VR_TARGET_1080 && input == 3 ? 2 : input;
+}
 enum { VR_GEN_OFF, VR_GEN_BLEND, VR_GEN_WARP };
 #define VR_GEN_DEFAULT VR_GEN_BLEND
 enum { VR_FG_4K, VR_FG_1440, VR_FG_DIRECT };
@@ -54,6 +84,11 @@ static inline vr_scene_size vr_scene_for(int profile, unsigned render, unsigned 
     const vr_scene_size baseline = {1984, 1116, 2560, 1440};
     if (!vr_profile_qssr(profile))
         return baseline;
+    if (target == 2160 && (render == 0 || render == 720))
+    {
+        const vr_scene_size uhd = {1280, 720, 3840, 2160};
+        return uhd;
+    }
     if (render != 720 && render != 900 && render != 1116)
         render = profile == VR_QSSR_40 ? 720 : target == 1080 ? 900 : 1116;
     if (render == 1116)
@@ -61,6 +96,27 @@ static inline vr_scene_size vr_scene_for(int profile, unsigned render, unsigned 
     const vr_scene_size scene = {render * 16u / 9u, render,
                                  target == 1080 ? 1920u : 2560u, target == 1080 ? 1080u : 1440u};
     return scene;
+}
+static inline int vr_qssr_2x(int profile, vr_scene_size scene)
+{
+    return vr_profile_qssr(profile) && scene.iw == 1280 && scene.ih == 720 &&
+           scene.ow == 2560 && scene.oh == 1440;
+}
+static inline int vr_qssr_4k(vr_scene_size scene)
+{
+    return scene.iw == 1280 && scene.ih == 720 && scene.ow == 3840 && scene.oh == 2160;
+}
+static inline int vr_qssr_context_ok(vr_scene_size scene, unsigned long long bytes, unsigned long long alignment)
+{
+    if (!bytes || !alignment || (alignment & (alignment - 1)))
+        return 0;
+    if (scene.oh == 2160)
+        return vr_qssr_4k(scene) && bytes == VR_QSSR_4K_BYTES && alignment == 65536;
+    return (scene.oh == 1080 || scene.oh == 1440) && bytes <= (96u << 20);
+}
+static inline int vr_qssr_reserve_heap(int profile, vr_scene_size scene)
+{
+    return vr_profile_qssr(profile) && (vr_qssr_4k(scene) || (profile == VR_QSSR_40 && scene.oh == 1440));
 }
 static inline int vr_gen_for(int profile, int requested)
 {
@@ -70,7 +126,7 @@ static inline int vr_gen_for(int profile, int requested)
 }
 static inline int vr_fg_path(int profile, vr_scene_size scene, int requested, int verified)
 {
-    if (!verified || !vr_profile_qssr(profile) || scene.ih != 720 || scene.oh != 1440)
+    if (!verified || !vr_profile_qssr(profile) || scene.ih != 720 || (scene.oh != 1440 && !vr_qssr_4k(scene)))
         return VR_FG_4K;
     return requested == VR_FG_DIRECT || requested == VR_FG_1440 ? requested : VR_FG_4K;
 }

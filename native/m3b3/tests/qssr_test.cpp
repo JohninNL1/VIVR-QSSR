@@ -20,7 +20,7 @@ static void check_stream(const std::vector<uint32_t> &data)
     // displaced commands must still reference the original inline data.
     for (auto scene : {vr_scene_for(VR_QSSR_60, 0, 1440), vr_scene_for(VR_QSSR_40, 720, 1080),
                        vr_scene_for(VR_QSSR_40, 720, 1440), vr_scene_for(VR_QSSR_40, 900, 1440),
-                       vr_scene_for(VR_QSSR_60, 900, 1080)})
+                       vr_scene_for(VR_QSSR_60, 900, 1080), vr_scene_for(VR_QSSR_40, 720, 2160)})
         for (bool extra : {false, true})
         {
             std::vector<uint32_t> game{0xc0017600, 0x207,  8,          0xc0031500, 160, 90,         1,          1,
@@ -51,7 +51,7 @@ static void check_stream(const std::vector<uint32_t> &data)
                 assert(!replace(need) && b == before);
             }
             b[13] = game[13];
-            b[14] = 480;
+            b[14] = ow / 8 + 1;
             assert(!replace(need));
             b[14] = ow / 8;
             assert(replace(need + 1));
@@ -103,7 +103,56 @@ int main(int argc, char **argv)
     assert(vr_gen_for(initial, VR_GEN_OFF) == VR_GEN_OFF);
     assert(vr_profile_select(1, 0, VR_PROFILE_DEFAULT) == VR_STOCK);
     const auto fresh = vr_scene_for(initial, 0, 1440);
+    assert(vr_qssr_2x(initial, fresh));
+    assert(!vr_qssr_2x(VR_STOCK, fresh) && !vr_qssr_2x(VR_60, fresh));
+    assert(vr_qssr_2x(VR_QSSR_60, vr_scene_for(VR_QSSR_60, 720, 1440)));
+    assert(!vr_qssr_2x(VR_QSSR_60, vr_scene_for(VR_QSSR_60, 0, 1440)));
+    assert(!vr_qssr_2x(initial, vr_scene_for(initial, 720, 1080)));
+    assert(!vr_qssr_2x(initial, vr_scene_for(initial, 720, 2160)));
+    assert(!vr_qssr_2x(initial, vr_scene_for(initial, 900, 1440)));
+    assert(vq::options(false, false, 0) == 0 && vq::options(true, true, .15f) == 11);
+    assert(vq::options(true, false, 0) == 1 && vq::options(false, true, 0) == 2);
+    assert(vq::options(false, false, .25f) == 8);
+    for (float j : {-.5f, -.324f, 0.f, .117f, .5f})
+    {
+        assert(vq::dispatchJitter(j, false) == j);
+        assert(-2.f * vq::dispatchJitter(j, true) == 2.f * j);
+        assert(2.f * vq::dispatchJitter(j, true) == -2.f * j);
+    }
     assert(fresh.iw == 1280 && fresh.ih == 720 && fresh.ow == 2560 && fresh.oh == 1440);
+    for (int mode : {VR_QSSR_60, VR_QSSR_40})
+    {
+        const auto uhd = vr_scene_for(mode, 720, 2160);
+        assert(vr_qssr_4k(uhd) && vr_qssr_4k(vr_scene_for(mode, 0, 2160)));
+        assert(uhd.iw == 1280 && uhd.ih == 720 && uhd.ow == 3840 && uhd.oh == 2160);
+        assert(vr_qssr_reserve_heap(mode, uhd));
+        assert(vr_qssr_context_ok(uhd, 0xa290000, 65536));
+        assert(!vr_qssr_context_ok(uhd, 0xa2a0000, 65536));
+        assert(!vr_qssr_context_ok(uhd, 0xa290000, 4096));
+        assert(!vr_qssr_context_ok(uhd, 0x4b90000, 65536));
+        for (auto v : {900u, 1116u})
+            assert(vr_scene_for(mode, v, 2160).oh == 1440);
+        for (int path : {VR_FG_4K, VR_FG_1440, VR_FG_DIRECT})
+        {
+            assert(vr_fg_path(mode, uhd, path, 1) == path);
+            assert(vr_fg_path(mode, uhd, path, 0) == VR_FG_4K);
+        }
+    }
+    assert(!vr_qssr_4k(vr_scene_for(VR_STOCK, 720, 2160)));
+    assert(!vr_qssr_4k(vr_scene_for(VR_60, 720, 2160)));
+    assert(vr_qssr_context_ok(fresh, 0x4b90000, 65536));
+    assert(!vr_qssr_context_ok(fresh, VR_QSSR_4K_BYTES, 65536));
+    assert(!vr_qssr_context_ok(fresh, 0, 65536));
+    assert(!vr_qssr_context_ok(fresh, 0x4b90000, 123));
+    assert(vr_qssr_reserve_heap(VR_QSSR_40, fresh));
+    assert(!vr_qssr_reserve_heap(VR_QSSR_60, fresh));
+    for (int row = 0; row < 4; ++row)
+    {
+        assert(vr_input_for_target(row, VR_TARGET_4K) == (row == 0 ? 0 : 1));
+        assert(vr_target_for_input(row, VR_TARGET_4K) == (row <= 1 ? VR_TARGET_4K : VR_TARGET_1440));
+        assert(vr_input_for_target(row, VR_TARGET_1080) == (row == 3 ? 2 : row));
+        assert(vr_target_for_input(row, VR_TARGET_1080) == (row == 3 ? VR_TARGET_1440 : VR_TARGET_1080));
+    }
     const auto doubled = vr_scene_for(VR_QSSR_40, 0, 1440);
     assert(doubled.iw == 1280 && doubled.ih == 720 && doubled.ow == 2560 && doubled.oh == 1440);
     assert(vr_scene_for(VR_QSSR_40, 720, 1080).oh == 1080);
@@ -224,6 +273,23 @@ int main(int argc, char **argv)
     surface(in[2], 1280, 720, 0x47, 3);
     assert(vq::surfaces(in, uav, srv, 1280, 720, 2560, 1440));
     assert(!vq::surfaces(in, uav, srv, 1280, 720, 1920, 1080));
+    surface(uav, 3840, 2160, 0x47, 4);
+    assert(!vq::surfaces(in, uav, srv, 1280, 720, 3840, 2160)); // old SRV
+    memcpy(srv, uav, sizeof(srv));
+    assert(vq::surfaces(in, uav, srv, 1280, 720, 3840, 2160));
+    assert(!vq::surfaces(in, uav, srv, 1280, 720, 2560, 1440));
+    surface(uav, 2560, 1440, 0x47, 4);
+    memcpy(srv, uav, sizeof(srv));
+    uint32_t hist[8]{};
+    surface(hist, 2560, 1440, 0x47, 5);
+    assert(vq::historyPair(in, uav, hist, hist));
+    assert(!vq::historyPair(in, uav, uav, uav));
+    assert(!vq::historyPair(in, uav, hist, uav));
+    hist[0] = in[1][0];
+    assert(!vq::historyPair(in, uav, hist, hist));
+    hist[0] = 5;
+    hist[6] = 1;
+    assert(!vq::historyPair(in, uav, hist, hist));
     surface(in[0], 1600, 900, 0x1d, 1);
     surface(in[1], 1600, 900, 0x16, 2);
     surface(in[2], 1600, 900, 0x47, 3);
@@ -252,7 +318,54 @@ int main(int argc, char **argv)
     assert(span.size() == 97 && vq::plan(span.data(), span.size(), false, native, 1984, 1116, 2560, 1440));
     assert(native.at == 92 && !native.tail && native.restore == 22);
     assert(!vq::plan(span.data(), span.size(), false, native, 1984, 1116, 1984, 1116));
+    span[48] = 160;
+    span[49] = 90;
+    assert(!vq::plan(span.data(), span.size(), false, native, 1280, 720, 3840, 2160));
+    span[93] = 480;
+    span[94] = 270;
+    assert(vq::plan(span.data(), span.size(), false, native, 1280, 720, 3840, 2160));
     assert(!vq::surfaces(in, uav, srv, 1280, 720, 1920, 1080));
+    // DEV.7 720p capture has four-word event packets before each wait.
+    // Validate the two protected paths using the same two-grid span.
+    span.clear();
+    packet(0x50, 7);
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        const unsigned start = span.size();
+        packet(0x49, 8);
+        span[start + 2] = 0x20000000;
+        packet(0x79, 4);
+        packet(0x3c, 7);
+        span[start + 13] = 0x13;
+        packet(0x79, 3);
+        packet(0x58, 8);
+        packet(0x63, 5);
+        packet(0x76, i ? 4 : 6);
+        span.insert(span.end(), {0xc0031500u, i ? 320u : 160u, i ? 180u : 90u, 1, 1});
+    }
+    const unsigned size = span.size();
+    assert(vq::plan(span.data(), size, false, native, 1280, 720, 2560, 1440));
+    assert(vq::canSkipPrep(span.data(), size, native));
+    for (auto policy : {vq::StockWork::KeepBoth, vq::StockWork::SkipBoth})
+    {
+        auto game = span;
+        game.resize(size + 32);
+        const uint32_t work[] = {0xc0031500u, 160, 90, 1, 1};
+        auto commit = [&] { return vq::replace(game.data(), size, false, work, 5, game.data()+size, 32,
+                                               1280, 720, 2560, 1440, policy); };
+        if (policy == vq::StockWork::SkipBoth)
+        {
+            game[21] ^= 1;
+            const auto before = game;
+            assert(!commit() && game == before);
+            game[21] ^= 1;
+        }
+        assert(commit());
+        if (policy == vq::StockWork::SkipBoth)
+            span[native.first] = span[native.at] = 0xc0031000u;
+        assert(!memcmp(game.data(), span.data(), size * 4));
+        assert(!memcmp(game.data() + size, work, sizeof(work)));
+    }
     std::vector<uint32_t> frame(46);
     frame[0] = 0xc0271000;
     frame[41] = 0xc0031500;

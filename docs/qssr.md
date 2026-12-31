@@ -44,7 +44,7 @@ failure. These counters do not identify the cause of the blackout.
 ## Prepare the QSSR module
 
 **Bring your own `libScePsmlMfsr2b.prx`.** Both QSSR profiles use this exact base PS5 module.
-The [v0.3.0 release](https://github.com/johninnl-mirror/vivr-qssr/releases/tag/vr-v0.3.0) contains no PRX. The helper uses your local file and never downloads the module.
+The [v0.3.1-dev.2 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.2) contains no PRX. The helper uses your local file and never downloads the module.
 The original file and the installable copy have the same name. Identify yours by size and SHA-256.
 
 | File | Bytes | SHA-256 |
@@ -144,9 +144,75 @@ If the 40 fps patch cannot be verified the module falls back to 30 game fps and 
 interpolation setting. External FPS patches can disable the experimental profile.
 See [patch details](game-patches.md).
 
+## 720p → 1440p picture controls
+
+DEV.2 of v0.3.1 applies these changes only to 1280 × 720 → 2560 × 1440 at either
+game rate. Use **Graphics → QSSR settings → QSSR picture**. Relaunch to apply.
+CONTROL keeps the original sign, converted depth, fixed exposure, global eye sharpening
+and original TAA preparation. ENHANCED defaults are in [Settings](SETTINGS.md).
+
+* On the matching 01.002.001 dump, the TAA projection multiplies jitter by (+2, −2).
+  The PSML projection uses (−2, +2) and passes the pixel sample through to dispatch.
+  MATCH negates both components to preserve projection displacement. This comparison
+  follows Clippy95/VI.QSSR at 17dc300. Check fine lines and slow pans in both modes.
+* Linear scene colour keeps unit pre-exposure and motion stays in render pixels.
+  AUTO requests QSSR scene measurement. REVERSED retains the original depth and sets
+  the corresponding dispatch flag. LINEAR converts to near-zero. A positive scene
+  sharpness requests the optional QSSR pass. Eye sharpness applies only after the
+  GPU completion check succeeds. The enhanced defaults should report flags 0xb.
+* NATIVE is opt-in. It sends the original colour, motion and depth descriptors to QSSR
+  and removes 14.0625 MiB of staging planes. It retains the early stereo snapshot and
+  GPU checks. Native motion bypasses the staging shader's invalid-vector cleanup.
+  Only the recognized two-grid DEV.7 stream with matched release/wait pairs can
+  skip preparation. Check the actual skip counter. A rejected layout stays on TAA.
+* GTA retains auxiliary views. A mask request with both handles keeps both original
+  passes before QSSR so GTA produces its own masks. Missing handles leave TAA in charge.
+  An eligible map history update copies resolved FP16 into the current history UAV
+  without changing the selectors. If the pair cannot be verified, keep GTA's own work.
+  Map copies have separate GPU timestamps and may cost more than the saved preparation.
+
+For the next PS5 session keep both sizes, eye scale, HDR, save and time of day fixed.
+Start with 40 fps and generation OFF. Compare CONTROL and ENHANCED, then NATIVE.
+Check `/data/vivr/ps5-worker.txt` for advancing completions, `QSSR 2x`, actual bias,
+history time, retained TAA and skipped preparation. Check `/data/vivr/ps5-vr.txt`
+for delivered pairs, holds and missed flips. After a map open/close and a camera cut,
+look for stale frames. Compare slow daylight pans, vegetation, fine wires and night
+lights before enabling BLEND 60. Use 20-second windows with no banners or menus for
+at least six seconds beforehand. Stop immediately for instability or blackout.
+These are planned checks. The DEV.7 times do not measure DEV.2.
+
+## Experimental 720p → 4K
+
+This option is in the v0.3.1 development build. The published v0.3.0 launcher does not include it.
+Choose **Graphics → QSSR settings → QSSR target → 4K TEST** and restart VI. AUTO and 720P
+use a 1280 × 720 scene, motion and depth. Selecting the target with a higher render setting
+changes that setting to 720P. The game resolves into 3840 × 2160 before post-processing.
+The eye resolution remains separate. Enlarged eye buffers may be stepped down for the memory budget.
+
+For a matched comparison, keep 720P explicit, keep the same frame-generation and stereo path
+settings, and compare the same view at 1440P and 4K TEST. Start with generation OFF to isolate
+the change. Check `/data/vivr/ps5-worker.txt` for `scene 1280x720 to 3840x2160`,
+`160x90` then `480x270`, accepted QSSR calls and advancing GPU completions.
+A 4K selection alone does not establish that QSSR ran. Compare game FPS, pair counts, missed
+flips and holds. Return to 1440P and relaunch if performance suffers.
+
+A 4K scene has 2.25 times as many output pixels as 1440p. A separate base PS5 QSSR probe on
+2026-12-30 measured 4.20 ms at 1080p → 4K and 1.93 ms at 960p → 1440p. Those figures are
+for different inputs outside VI. VIVR at 720p → 1440p averaged 39.21 game fps in the
+[DEV.7 control](dev7-inputs.md). No measurement establishes spare time for 4K within 25 ms.
+
+The same probe reported a 162.56 MiB context at 4K, 87 MiB more than 1440p. With the
+DEV.7 control's 260 MiB free after setup, this would leave about 173 MiB if all other costs
+stayed equal. The 160 MiB headset reserve still applies. The 4K path verifies the matching
+launch patch, exact context requirement, free memory and live texture/grid sizes. If these
+checks fail VI keeps TAA. That fallback does not lower the game's allocated scene resolution.
+4K quality, performance and stability in VI are unverified.
+
 ## Stereo paths
 
-For 40 game fps, generation enabled and 720p → 1440p, the menu shows **Stereo path**.
+With generation enabled, the menu shows **Stereo path** at 720p → 1440p with 40 game fps
+and at 720p → 4K with either game rate. **Stereo path → 4K** controls the intermediate colour
+image, independently of **QSSR target → 4K TEST**.
 The loader verifies the game build and the module checks the current launch and timing patch.
 
 | Selection | Generated views |
@@ -195,7 +261,7 @@ Addresses below are executable virtual addresses before adding the load base.
   self offset `0xf8` come from the active jitter entry at apply offset `0x20f`. They precede projection scaling.
 * The calls at apply offsets `0xc01`, `0x17e9` and optionally `0x1bee` use the helper at `0x920b80`.
   The first uses dimensions at `0x44/0x48`. The latter two use `0x4c/0x50`. Each rounds up to groups of eight.
-  Only the second dispatch is replaced. Input preparation, the optional follow-up and CPU bookkeeping remain.
+  In CONTROL only the second dispatch is replaced. Input preparation, the optional follow-up and CPU bookkeeping remain.
 * Apply loads the output view from self offset `0x60` at `+0xd0d`, binds it through the slot at `0x35a`
   and may swap output sets at `+0x1c4e`. It returns 56 bytes of resource references. The integration snapshots
   the primary pair before the swap and checks that the sampled and writable views identify the same surface.
@@ -203,12 +269,12 @@ Addresses below are executable virtual addresses before adding the load base.
 ### What the native path does
 
 The render hook checks the actual view formats, dimensions, command segment, dispatch grids and space.
-The worker prepares the conversion pipelines and private descriptor tables in advance. The GPU reads
+The worker prepares the conversion pipelines and private descriptor tables in advance. In CONTROL the GPU reads
 the game's color, motion towards the previous frame in render pixels and reversed depth. It converts
 depth to near zero and supplies single-level linear RGBA16F, RG16F and R32F planes to Mfsr2b.
-The selected target is 2560 × 1440 or 1920 × 1080.
+The scene target is 2560 × 1440, 1920 × 1080 or experimental 3840 × 2160.
 QSSR writes directly into the game's uncompressed scene target before later effects and HUD composition.
-Only motion, depth and input color are staged. This avoids a separate 28.125 MiB output allocation at 1440p.
+Except in NATIVE, motion, depth and input color are staged. This avoids a separate 28.125 MiB output allocation at 1440p.
 The second shader samples the scene target to confirm GPU completion.
 DEV.7 also stores the original reversed-Z depth and motion before the game can reuse the images.
 Each accepted dispatch labels the snapshot with the expected game frame. MOTION checks that

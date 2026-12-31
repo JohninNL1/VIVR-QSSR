@@ -1,4 +1,4 @@
-# Base PS5 settings for v0.3.0
+# Base PS5 settings
 
 v0.3.0 targets firmware 13.60 and VI 01.002.001. The launcher checks firmware before arming. At Home a zero memory reading allows waiting only.
 The loader requires a confirmed base model before changing the game. Pro presets and PSSR scaling are excluded. [Installation](../README.md) covers controls and logs.
@@ -14,8 +14,22 @@ An asterisk means a change takes effect on the next launch. Close the menu to sa
 | VR profile and Game FPS | `/data/vivr/ps5-fg-vr-profile` | STOCK (`0`), plain 60 FPS (`1`), QSSR 30 (`2`), QSSR 40 (absent or `3`) |
 | Frame generation | `/data/vivr/ps5-fg-vr-qssr-gen` | OFF (`0`), BLEND 60 (absent or `1`), experimental WARP 60 (`2`) |
 | Render resolution | `/data/vivr/ps5-fg-vr-qssr-render` | AUTO (absent or `0`), `720`, `900` or `1116` |
-| QSSR target | `/data/vivr/ps5-fg-vr-qssr-target` | `1080` or `1440` (default) |
-| Stereo path | `/data/vivr/ps5-fg-vr-qssr-fg` | 4K (`0`), 1440P (absent or `1`), DIRECT (`2`). Available for 40 game fps with generation on and 720p → 1440p. |
+| QSSR target | `/data/vivr/ps5-fg-vr-qssr-target` | `1080`, `1440` (default) or experimental `2160` (development build only) |
+| Stereo path | `/data/vivr/ps5-fg-vr-qssr-fg` | 4K (`0`), 1440P (absent or `1`), DIRECT (`2`). With generation on, available for 40 game fps at 720p → 1440p or either game rate at 720p → 4K. |
+
+**QSSR picture** appears for 720p → 1440p only. All rows apply on relaunch. CONTROL
+ignores the other picture settings and leaves their saved values intact.
+
+| Picture row | File | Values |
+| --- | --- | --- |
+| Reconstruction | `/data/vivr/ps5-fg-vr-qssr-quality` | CONTROL (0), ENHANCED (1, default) |
+| Texture detail | `/data/vivr/ps5-fg-vr-qssr-mip` | STOCK (0), BALANCED (1, default), AUTO (2) |
+| QSSR exposure | `/data/vivr/ps5-fg-vr-qssr-exposure` | FIXED (0), AUTO (1, default) |
+| Scene sharpness | `/data/vivr/ps5-fg-vr-qssr-detail` | Percent, default 15, zero disables the pass |
+| Eye sharpness | `/data/vivr/ps5-fg-vr-qssr-eye` | Percent, default 50. GLOBAL (−1) uses `/data/vivr/ps5-fg-vr-sharp` |
+| Jitter | `/data/vivr/ps5-fg-vr-qssr-jitter` | ORIGINAL (0), MATCH (1, default) |
+| Scene inputs | `/data/vivr/ps5-fg-vr-qssr-input` | LINEAR (0), REVERSED (1, default), NATIVE (2, experimental) |
+| Map history | `/data/vivr/ps5-fg-vr-qssr-history` | OFF (0), ON (1, default) |
 
 On a fresh VR install or after **Reset to defaults**, QSSR 40→60 uses BLEND 60, AUTO 720p input,
 1440p target and the 1440P intermediate. Explicit settings survive upgrades. Select STOCK
@@ -28,7 +42,9 @@ The panel refresh is separate. Hmd2 runs in half-rate mode with 60 submission sl
 
 AUTO selects 720p at 40 game fps. At 30 it selects 1116p for 1440p output and 900p for 1080p.
 Choosing 1116p sets the target to 1440p. Choosing 1080p with 1116p selected lowers the input to 900p.
-If files conflict, 1116p takes priority. The DEV.5 combined `/data/vivr/ps5-fg-vr-qssr-res`
+In the development build, **4K TEST** uses 720p for AUTO and changes a higher input to 720p.
+Choosing 900p or 1116p afterward restores the 1440p target. With conflicting files, the explicit
+render input takes priority and the target falls back to 1440p. The DEV.5 combined `/data/vivr/ps5-fg-vr-qssr-res`
 setting is ignored, so older 900p tests cannot silently override AUTO.
 These settings apply across QSSR profiles. See [the launch and timing guide](qssr.md).
 

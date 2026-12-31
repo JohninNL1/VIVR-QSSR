@@ -2,12 +2,14 @@
 
 # VIVR QSSR for GTA VI
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Z1Z12DEHSE)
+
 Play GTA VI in stereo on PS VR2 with head tracking, eye-tracked foveated rendering of the
 eye images and an in-headset menu. This fork of [VIVR](https://github.com/thenayr/vivr)
 targets **base PS5 and PS5 Slim on firmware 13.60** with **PPSA38500 version 01.002.001**.
 PS5 Pro and other firmware or game versions are unsupported.
 
-**[Download v0.3.0](https://github.com/johninnl-mirror/vivr-qssr/releases/tag/vr-v0.3.0)**
+**[Download v0.3.1-dev.2 (prerelease)](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.2)**
  · [Install](#install) · [Prepare your QSSR module](docs/qssr.md#prepare-the-qssr-module)
  · [Settings](docs/SETTINGS.md) · [Hardware results](docs/dev7-inputs.md)
 
@@ -24,6 +26,16 @@ TV output and external FPS and resolution patches off.
 | Fewer interpolation trails, 40→40 | 40 | OFF |
 | More game-frame time, 30→60 | 30 | BLEND 60 |
 | No interpolation at 30 fps | 30 | OFF |
+
+**Development build only.** At 720p → 1440p, **Graphics → QSSR settings → QSSR picture**
+offers ENHANCED and CONTROL. ENHANCED uses Balanced texture detail, scene exposure measurement,
+reversed depth, matched jitter, 15% scene sharpening and 50% eye sharpening. CONTROL restores
+the earlier reconstruction settings. Relaunch VI after changing these rows. The new path has
+no PS5 performance or image quality result yet. See [the comparison guide](docs/qssr.md#720p--1440p-picture-controls).
+
+**Development build only.** [4K TEST](docs/qssr.md#experimental-720p--4k) adds 720p → 2160p under
+**Graphics → QSSR settings → QSSR target**. It applies on relaunch. The v0.3.0 release
+does not include this option. The default stays at 1440p.
 
 **Bring your own `libScePsmlMfsr2b.prx`.** The release includes two ELF payloads and checksums.
 The QSSR module is separate. If the check fails, the game uses its own upscaler.
@@ -55,7 +67,6 @@ The 60 fps default is a target. It has not yet been measured in this configurati
 - [Logs](#logs)
 - [Uninstall](#uninstall)
 - [Building from source](#building-from-source)
-- [Support](#support)
 - [Credits and license](#credits-and-license)
 
 ## What it is
@@ -115,7 +126,7 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Install
 
-Download [the release](https://github.com/johninnl-mirror/vivr-qssr/releases/tag/vr-v0.3.0).
+Download [the v0.3.1-dev.2 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.2).
 Use the matching source archive for the module preparation helper. Verify the ELF downloads
 against `SHA256SUMS`. With the game closed, [prepare your own QSSR module](docs/qssr.md#prepare-the-qssr-module)
 and copy the verified **930,266-byte** VI package to `/data/vivr/libScePsmlMfsr2b.prx`.
@@ -253,7 +264,7 @@ front of you as a panel with a green **VR** mark. Most rows apply at once; graph
 | **VR aim** | Aim follows head (OFF / AIM / GUN / SMOOTH), Aim in 3rd person, Aim zoom, Aim field of view, Aiming eye, Aim pull-back, Phone distance, Scope view |
 | **VR settings** | What this launch was, First person, Prone, Bike eye height, Car eye height, Clear picture (no vignette, dark edges, depth of field, motion blur), Exposure (fast eye adaptation), Heat haze |
 | **VR graphics** | VR profile, QSSR settings or stock Render resolution, Draw distance, Volumetrics, GPU headroom, Reset |
-| **QSSR settings** | Game FPS, Frame generation, Render resolution, QSSR target and Stereo path when available |
+| **QSSR settings** | Game FPS, Frame generation, Render resolution, QSSR target, Stereo path and QSSR picture when available |
 | **Peripherals** | Wheel rumble, Wheel spring, Wheel dead zone, Force push to start, Windows (unstable) |
 | **Spawn vehicles** | Fly like Superman (OFF / ON / NO CLIP), Helicopters, Planes, Cars, Motorcycles |
 
@@ -444,12 +455,6 @@ target sizes and the selected generation mode in a report. Review logs before sh
 [VR-DESIGN.md](VR-DESIGN.md) has the VR design and the measurements behind it. Working with an AI coding agent? Point
 it at [AGENTS.md](AGENTS.md).
 
-## Support
-
-VIVR QSSR is free. The link below supports the original VIVR developer, thenayr.
-
-<a href="https://buymeacoffee.com/thenayr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="48"></a>
-
 ## Credits and license
 
 **License:** GPL-3.0-or-later ([LICENSE](LICENSE)).
@@ -466,6 +471,7 @@ VIVR builds on, and took references from, these projects and people:
 - **[ZiZc3/VI-Patch](https://github.com/ZiZc3/VI-Patch)** — first person and its field of view, no vignette, no depth
   of field, no motion blur, skip intro, and the render resolution patches with HSgod. The 40 fps timing
   changes are by ZiZc3, Criminal and HSgod.
+- **[Clippy95/VI.QSSR](https://github.com/Clippy95/VI.QSSR)** — reference for texture mip bias, projection jitter, exposure, native inputs and map history.
 - **Longshot-PS5 and Mihawk's PS5_Vulkan QSSR bridge** — native dispatch and image format reference.
 - **[HSgod/ps5-fpsunlocker-gta6](https://github.com/HSgod/ps5-fpsunlocker-gta6)** (GPL-3.0) — the GPU headroom,
   volumetrics, BVH and sun shadow map sites.

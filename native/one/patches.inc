@@ -455,7 +455,9 @@ static int gp_psp_over(int i, char *name, size_t cap) {
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
     int p = 0;
     if (g_gp_profile) {
-        if (g_gp_scene.ih == 900 && g_gp_scene.oh == 1080)
+        if (vr_qssr_4k(g_gp_scene))
+            snprintf(id, cap, "%s", VR_720_X3_ID);
+        else if (g_gp_scene.ih == 900 && g_gp_scene.oh == 1080)
             snprintf(id, cap, "%s", VR_900_HD_ID);
         else if (g_gp_scene.ih == 720 && g_gp_scene.oh == 1440)
             snprintf(id, cap, "%s", VR_720_X2_ID);
@@ -579,7 +581,7 @@ int one_patch_game(int pid) {
     const int vr_pssr = vr && gp_vr_res(model, vr_res, sizeof(vr_res), !said);
     const int keep = gp_keep_pssr() || vr_pssr;
     g_gp_keep_pssr = keep && model != GP_MODEL_BASE; /* the game check's (checks.inc) */
-    g_gp_qssr40_1440 = vr && g_gp_profile == VR_QSSR_40 && g_gp_scene.oh == 1440;
+    g_gp_qssr_headroom = vr && vr_qssr_reserve_heap(g_gp_profile, g_gp_scene);
     g_gp_vr = vr;                                    /* the game check's TileHeap and the late pool (checks.inc) */
     /* PSSR ON: whether PSSR can really be live decides "PSSR off" and the GPU memory below (read-only here) */
     int pssr = GP_PSSR_NO;
@@ -611,6 +613,9 @@ int one_patch_game(int pid) {
      * generation still gets the fallback upscaler. A Pro only; /data/vivr/ps5-fg-keep-pssr wins over it. */
     const int pro = gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
     /* the VR graphics page's Pro settings (gp_vr_pro_read): at a VR launch with PSSR live (a PS5 Pro) */
+    const unsigned mip = vr && vr_qssr_2x(g_gp_profile, g_gp_scene) &&
+                         !strcmp(vr_res, VR_720_X2_ID) && gp_qssr_number(VR_Q_QUALITY, 1) == 1
+                             ? gp_qssr_number(VR_Q_MIP, VR_MIP_BALANCED) : VR_MIP_STOCK;
     const int vp = vr && vr_pssr && pssr_live;
     struct gp_vr_pro vpro = {0, 0, 0};
     if (vp)
@@ -623,6 +628,10 @@ int one_patch_game(int pid) {
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
+        if (!strcmp(id, "q-mip-balanced"))
+            want[i] = mip == VR_MIP_BALANCED;
+        if (!strcmp(id, "q-mip-auto"))
+            want[i] = mip == VR_MIP_AUTO;
         /* These two patches belong exclusively to the 40 fps VR profile.
          * Do not change any of the user's saved flat-screen switches. */
         if (strcmp(id, VR_40_ID) == 0 || strcmp(id, VR_40_TV_ID) == 0)

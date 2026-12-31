@@ -821,9 +821,17 @@ struct mvr_num
 };
 #define MVR_RES_FLAG VIVR_DIR "ps5-fg-vr-res" /* the VR render resolution (native/one/patches.inc gp_vr_res) */
 static const mvr_num MVR_NUM[] = {
+    {IT_VRQQUALITY, VR_Q_QUALITY, 1, 2, {0, 1}},
+    {IT_VRQMIP, VR_Q_MIP, VR_MIP_BALANCED, 3, {VR_MIP_STOCK, VR_MIP_BALANCED, VR_MIP_AUTO}},
+    {IT_VRQEXPOSURE, VR_Q_EXPOSURE, 1, 2, {0, 1}},
+    {IT_VRQDETAIL, VR_Q_DETAIL, 15, 6, {0, 10, 15, 20, 25, 50}},
+    {IT_VRQEYE, VR_Q_EYE, 50, 6, {-1, 0, 25, 50, 75, 100}},
+    {IT_VRQJITTER, VR_Q_JITTER, 1, 2, {0, 1}},
+    {IT_VRQINPUT, VR_Q_INPUT, VR_INPUT_REVERSED, 3, {VR_INPUT_LINEAR, VR_INPUT_REVERSED, VR_INPUT_NATIVE}},
+    {IT_VRQHISTORY, VR_Q_HISTORY, 1, 2, {0, 1}},
     {IT_VRQGEN, VR_GEN_FLAG, VR_GEN_DEFAULT, 3, {VR_GEN_OFF, VR_GEN_BLEND, VR_GEN_WARP}},
     {IT_VRQRENDER, VR_RENDER_FLAG, 0, 4, {0, 720, 900, 1116}},
-    {IT_VRQTARGET, VR_TARGET_FLAG, 1440, 2, {1440, 1080}},
+    {IT_VRQTARGET, VR_TARGET_FLAG, 1440, VR_TARGET_COUNT, {1440, 1080, 2160}},
     {IT_VR40FG, VR_40_FG_FLAG, VR_FG_1440, 3, {VR_FG_4K, VR_FG_1440, VR_FG_DIRECT}},
     {IT_VRPROFILE, VR_PROFILE_FLAG, VR_PROFILE_DEFAULT, VR_PROFILE_COUNT, {VR_STOCK, VR_60, VR_QSSR_60, VR_QSSR_40}},
     {IT_VRSHARP, VR_SHARP_FLAG, VR_SHARP_DEFAULT, 4, {0.0f, 0.35f, 0.7f, 1.0f}},
@@ -979,6 +987,9 @@ static void mvr_graphics_reset(void)
         g_ival[IT_VRQGEN] = VR_GEN_DEFAULT;
         g_ival[IT_VRQRENDER] = g_ival[IT_VRQTARGET] = 0;
         g_ival[IT_VR40FG] = VR_FG_1440;
+        for (const mvr_num &r : MVR_NUM)
+            if (r.id >= IT_VRQQUALITY && r.id <= IT_VRQHISTORY)
+                g_ival[r.id] = mvr_index(r.dflt, r.v, r.n);
     }
     g_ival[IT_DRAWDIST] = 0;
     g_ival[IT_VRPVOL] = 0;
@@ -1005,8 +1016,7 @@ static void mvr_read(void)
         const int n = sw_text(r.path, t, sizeof(t));
         g_ival[r.id] = mvr_index(n > 0 ? strtof(t, nullptr) : mvr_dflt(r), r.v, r.n);
     }
-    if (g_ival[IT_VRQRENDER] == 3 && g_ival[IT_VRQTARGET] == 1)
-        g_ival[IT_VRQTARGET] = 0; // same priority as vr_scene_for for conflicting manual settings
+    g_ival[IT_VRQTARGET] = vr_target_for_input(g_ival[IT_VRQRENDER], g_ival[IT_VRQTARGET]);
     /* the Upscaler from the switch: PSSR while it holds a PSSR value (a saved 50 is the 52 % rung, as
      * native/one/patches.inc reads it) */
     if (g_ival[IT_VRPPSSR] == MD_IT[IT_VRPPSSR].nvals && sw_text(MVR_RES_FLAG, t, sizeof(t)) > 0 &&
@@ -2261,6 +2271,8 @@ static void menu_input(uint32_t b, uint64_t now)
     {
         if (page == MD_XML_PAGE)
             go_to(2, md_row_of(2, IT_XML));
+        else if (page == MD_QPICTURE_PAGE)
+            go_to(MD_QSSR_PAGE, md_row_of(MD_QSSR_PAGE, IT_VRQPICTURE));
         else if (page == MD_QSSR_PAGE)
             go_to(11, md_row_of(11, IT_VRQSET));
         else if (page == 12) /* Pro settings: from VR graphics */
@@ -2311,6 +2323,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(page == 0 ? 11 : 7, 0);
         else if (id == IT_VRGFX && go)
             go_to(11, 0);
+        else if (id == IT_VRQPICTURE && go)
+            go_to(MD_QPICTURE_PAGE, 0);
         else if (id == IT_VRQSET && go)
             go_to(MD_QSSR_PAGE, 0);
         else if (id == IT_VRPROSET && go)
@@ -2392,10 +2406,10 @@ static void menu_input(uint32_t b, uint64_t now)
             mvr_upscaler_picked(next);
         else if (id == IT_VRQFPS)
             g_ival[IT_VRPROFILE] = next ? VR_QSSR_40 : VR_QSSR_60;
-        else if (id == IT_VRQRENDER && next == 3)
-            g_ival[IT_VRQTARGET] = 0;
-        else if (id == IT_VRQTARGET && next == 1 && g_ival[IT_VRQRENDER] == 3)
-            g_ival[IT_VRQRENDER] = 2;
+        else if (id == IT_VRQRENDER)
+            g_ival[IT_VRQTARGET] = vr_target_for_input(next, g_ival[IT_VRQTARGET]);
+        else if (id == IT_VRQTARGET)
+            g_ival[IT_VRQRENDER] = vr_input_for_target(g_ival[IT_VRQRENDER], next);
 #endif
     }
     g_menu_values++;

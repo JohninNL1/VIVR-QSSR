@@ -37,10 +37,11 @@ static int g_gp_keep_pssr = 0;
  * native recipe does, and the module loader leaves the late pool out (patches.inc one_no_pool). Set by one_patch_game
  * (patches.inc), like g_gp_keep_pssr */
 static int g_gp_vr = 0;
-/* Base PS5, 2026-12-30: six slots at scale 1.0 left 176 MiB after 1440p
- * QSSR. A seventh costs 41 MiB. Keep the 160 MiB Hmd2 reserve intact. */
-static int g_gp_qssr40_1440;
-#define QSSR40_1440_SHRINK (UINT64_C(64) << 20)
+/* Reuse the measured 4636 MiB heap for 40 fps at 1440p and for
+ * 720p -> 4K at either rate. Base DEV.7 left 260 MiB after 1440p
+ * reconstruction. The 4K context alone needs 87 MiB more. */
+static int g_gp_qssr_headroom;
+#define QSSR_HEADROOM_SHRINK (UINT64_C(64) << 20)
 
 /* VIVR's one supported game version (PPSA38500). A fingerprint mismatch alone is not "unsupported": a backport of this
  * same version patches bytes in place and still works (the continue path below). So when the fingerprint differs we read
@@ -230,7 +231,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     if (!native && g_gp_vr) {
         const int vr_kept = g_gp_keep_pssr && pssr_read && pssr == FP_PSSR_ORIG_HEAD;
         const uint64_t vr_th = th_small - (vr_kept ? (uint64_t)PSSR_SHRINK_DEFAULT_MIB << 20 :
-                                           g_gp_qssr40_1440 ? QSSR40_1440_SHRINK : 0);
+                                           g_gp_qssr_headroom ? QSSR_HEADROOM_SHRINK : 0);
         if (!th_ok) {
             out("game check: VR launch: the TileHeap sites do not all hold one known size - left as they are (the "
                 "headset may get no memory for its eye images)\n");
@@ -248,7 +249,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
             }
             if (done)
                 out("game check: VR launch: TileHeap %ld -> %ld MiB (%sroom for the headset's eye images)\n",
-                    (long)(th[0] >> 20), (long)(vr_th >> 20), vr_kept ? "PSSR kept; " : g_gp_qssr40_1440 ? "QSSR 40 to 1440p; " : "");
+                    (long)(th[0] >> 20), (long)(vr_th >> 20), vr_kept ? "PSSR kept; " : g_gp_qssr_headroom ? "QSSR; " : "");
             else
                 out("game check: VR launch: the TileHeap could not be changed - left at %ld MiB (the headset may get "
                     "no memory for its eye images)\n", (long)(th[0] >> 20));
@@ -276,7 +277,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
      * pro-mode file in MiB, PRO_SHRINK_DEFAULT_MIB without one (the TileHeap's peak use measured in the base mode's
      * world: 4.2 GiB; 4700 - 256 stays above it). PSSR kept: the same, PSSR_SHRINK_DEFAULT_MIB or
      * /data/vivr/ps5-fg-pssr-shrink's number (0 = none) */
-    uint64_t th_target = th_small - (g_gp_qssr40_1440 ? QSSR40_1440_SHRINK : 0);
+    uint64_t th_target = th_small - (g_gp_qssr_headroom ? QSSR_HEADROOM_SHRINK : 0);
     if (pro || kept) {
         long extra = pro ? PRO_SHRINK_DEFAULT_MIB : PSSR_SHRINK_DEFAULT_MIB;
         FILE *pf = fopen(pro ? VIVR_DIR "ps5-fg-patch-pro-mode" : VIVR_DIR "ps5-fg-pssr-shrink", "r");

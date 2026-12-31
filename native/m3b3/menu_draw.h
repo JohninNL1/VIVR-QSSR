@@ -35,7 +35,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.3.0" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
+#define MD_VERSION "V0.3.1-DEV.2" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -129,6 +129,8 @@ enum
     IT_VRQRENDER,
     IT_VRQTARGET,
     IT_VR40FG,
+    IT_VRQPICTURE,
+    IT_VRQQUALITY, IT_VRQMIP, IT_VRQEXPOSURE, IT_VRQDETAIL, IT_VRQEYE, IT_VRQJITTER, IT_VRQINPUT, IT_VRQHISTORY,
     IT_VRPUPS,  /* the VR upscaler, TAA / PSSR (a PS5 Pro): which of the next two rows the page shows (menu.inc
                  * mvr_upscaler_picked) */
     IT_VRPRES,  /* the VR render resolution with TAA: /data/vivr/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc
@@ -207,7 +209,8 @@ enum
     OVL_BOTH
 };
 #define MD_QSSR_PAGE 16
-#define MD_PAGES 17 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals, 16 QSSR */
+#define MD_QPICTURE_PAGE 17
+#define MD_PAGES 18 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals, 16 QSSR, 17 QSSR picture */
 #define MD_PERIPH_PAGE 15
 #define MD_DISC_PAGE 13
 #define MD_AIM_PAGE 14
@@ -372,10 +375,28 @@ static const md_item MD_IT[IT_COUNT] = {
      "", false, true},
     {"▦", "Render resolution", 4, {"AUTO", "720P", "900P", "1116P", "OTHER"},
      "", false, true},
-    {"▦", "QSSR target", 2, {"1440P", "1080P", "OTHER"},
-     "Scene resolution before post effects and HUD.\n1080P output takes up to 900P input.", false, true},
+    {"▦", "QSSR target", VR_TARGET_COUNT, {"1440P", "1080P", "4K TEST", "OTHER"},
+     "Scene before post effects and HUD. 4K uses 720P\ninput. The headset eye size stays the same.", false, true},
     {"▦", "Stereo path", 3, {"4K", "1440P", "DIRECT", "OTHER"},
      "4K or 1440P intermediate. DIRECT generates each\neye from the real frames. Restart to apply.", false, true},
+    {"◈", "QSSR picture", 0, {},
+     "Texture detail, exposure, sharpening and history.\n720P to 1440P only. Restart to apply."},
+    {"◈", "Reconstruction", 2, {"CONTROL", "ENHANCED", "OTHER"},
+     "CONTROL restores the original path and ignores\nthe rows below. Both keep your resolutions.", false, true},
+    {"▦", "Texture detail", 3, {"STOCK", "BALANCED", "AUTO", "OTHER"},
+     "BALANCED requests finer textures. AUTO goes one\nlevel further and can make foliage shimmer.", false, true},
+    {"☀", "QSSR exposure", 2, {"FIXED", "AUTO", "OTHER"},
+     "Let QSSR measure scene brightness. Separate\nfrom the game's eye adaptation.", false, true},
+    {"◈", "Scene sharpness", 6, {"OFF", "10%", "15%", "20%", "25%", "50%", "OTHER"},
+     "Sharpen the reconstructed scene before HUD,\nframe generation and stereo projection.", false, true},
+    {"◈", "Eye sharpness", 6, {"GLOBAL", "OFF", "25%", "50%", "75%", "100%", "OTHER"},
+     "Contrast sharpening after stereo projection.\nGLOBAL follows the regular headset setting.", false, true},
+    {"▦", "Jitter", 2, {"ORIGINAL", "MATCH", "OTHER"},
+     "MATCH converts the game's sample offset to the\nprojection used by its PSML renderer.", false, true},
+    {"▦", "Scene inputs", 3, {"LINEAR", "REVERSED", "NATIVE", "OTHER"},
+     "REVERSED keeps depth precision. NATIVE tests\ndirect game textures without staging planes.", false, true},
+    {"▦", "Map history", 2, {"OFF", "ON", "OTHER"},
+     "Refresh the game's map background when a\nmatching history surface is available.", false, true},
     {"▦", "Upscaler", 2, {"TAA", "PSSR"},
      "TAA: the game's own upscaling. PSSR (Pro default): AI\nupscaling, with live render resolution switches.", false, true},
     {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1116P", "1080P", "720P", "OTHER"},
@@ -524,10 +545,12 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
                                        : "Combine both frames using motion and depth.\nTarget 60 new stereo pairs per second.";
         else if (id == IT_VRQRENDER)
         {
-            it.vals[0] = s.v[IT_VRPROFILE] == VR_QSSR_40 ? "AUTO 720P" :
+            it.vals[0] = s.v[IT_VRPROFILE] == VR_QSSR_40 || s.v[IT_VRQTARGET] == VR_TARGET_4K ? "AUTO 720P" :
                          s.v[IT_VRQTARGET] == 1 ? "AUTO 900P" : "AUTO 1116P";
             it.help = "Internal resolution before QSSR. Lower values\nreduce game work. 1116P needs a 1440P target.";
         }
+        else if (id == IT_VRQTARGET && v == VR_TARGET_4K)
+            it.help = "Experimental 720P → 3840x2160. Higher GPU cost.\nIf frames drop, return to 1440P and restart.";
         else if (id == IT_VRGPRESET)
             it.help = MD_VRGPRESET_HELP[v >= 0 && v <= 4 ? v : 4];
         else if (id == IT_VRPPSSR && s.vr_pssr_launch)
@@ -625,14 +648,27 @@ static void md_build_pages(const md_state &s)
     vrs[nvrs++] = IT_VRPHAZE;
     int vgfx[MD_MAX_ITEMS], nvg = 0;
     const bool qssr = s.base_profile && vr_profile_qssr(s.v[IT_VRPROFILE]);
-    const bool path = qssr && s.v[IT_VRPROFILE] == VR_QSSR_40 && s.v[IT_VRQGEN] != VR_GEN_OFF &&
-                      s.v[IT_VRQTARGET] == 0 && (s.v[IT_VRQRENDER] == 0 || s.v[IT_VRQRENDER] == 1);
+    const bool path = qssr && s.v[IT_VRQGEN] != VR_GEN_OFF &&
+                      (s.v[IT_VRQTARGET] == VR_TARGET_4K ||
+                       (s.v[IT_VRPROFILE] == VR_QSSR_40 && s.v[IT_VRQTARGET] == VR_TARGET_1440)) &&
+                      (s.v[IT_VRQRENDER] == 0 || s.v[IT_VRQRENDER] == 1);
     if (s.base_profile)
         vgfx[nvg++] = IT_VRPROFILE;
     if (qssr)
         vgfx[nvg++] = IT_VRQSET;
-    static const int qrows[] = {IT_VRQFPS, IT_VRQGEN, IT_VRQRENDER, IT_VRQTARGET, IT_VR40FG};
-    md_page_set(MD_QSSR_PAGE, qrows, qssr ? (path ? 5 : 4) : 0, s);
+    const bool picture = qssr && s.v[IT_VRQTARGET] == VR_TARGET_1440 &&
+                         (s.v[IT_VRQRENDER] == 1 || (!s.v[IT_VRQRENDER] && s.v[IT_VRPROFILE] == VR_QSSR_40));
+    int qrows[] = {IT_VRQFPS, IT_VRQGEN, IT_VRQRENDER, IT_VRQTARGET, 0, 0};
+    int qcount = 4;
+    if (path)
+        qrows[qcount++] = IT_VR40FG;
+    if (picture)
+        qrows[qcount++] = IT_VRQPICTURE;
+    md_page_set(MD_QSSR_PAGE, qrows, qssr ? qcount : 0, s);
+    static const int pictureRows[] = {IT_VRQQUALITY, IT_VRQMIP, IT_VRQEXPOSURE, IT_VRQDETAIL,
+                                      IT_VRQEYE, IT_VRQJITTER, IT_VRQINPUT, IT_VRQHISTORY};
+    static_assert(sizeof(pictureRows) / sizeof(int) <= MD_MAX_ITEMS);
+    md_page_set(MD_QPICTURE_PAGE, pictureRows, picture ? sizeof(pictureRows) / sizeof(int) : 0, s);
     if (!vr_profile_select(s.base_profile, 1, s.v[IT_VRPROFILE]))
         vgfx[nvg++] = vr_res;
     vgfx[nvg++] = IT_DRAWDIST;
@@ -696,6 +732,8 @@ static void md_build_pages(const md_state &s)
     bool pending = false;
     for (int id = 0; id < IT_COUNT && !pending; id++)
         pending = MD_IT[id].restart && id != IT_VRGPRESET /* only its rows: a preset that just lowers PSSR is live */ &&
+                  (id < IT_VRQQUALITY || id > IT_VRQHISTORY ||
+                   (picture && (id == IT_VRQQUALITY || s.v[IT_VRQQUALITY] == 1))) &&
                   (id != IT_VR40FG || path) && id != IT_VRQFPS &&
                   (qssr || (id != IT_VRQRENDER && id != IT_VRQTARGET && id != IT_VRQGEN)) &&
                   s.v[id] != s_launch_v[id] && !(id == IT_VRPPSSR && md_pssr_live(s.v[id], s.vr_pssr_launch));
@@ -1047,6 +1085,7 @@ static void md_render(uint16_t *cv, const md_view &v)
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
             v.page == MD_AIM_PAGE ? "VR AIM"
             : v.page == MD_PERIPH_PAGE ? "PERIPHERALS"
+            : v.page == MD_QPICTURE_PAGE ? "QSSR PICTURE"
             : v.page == MD_QSSR_PAGE ? "QSSR SETTINGS"
             : v.page == MD_DISC_PAGE ? "DISCLAIMER"
             : v.page == 12 ? "PRO SETTINGS"

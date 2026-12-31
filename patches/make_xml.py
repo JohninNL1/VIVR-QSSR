@@ -343,6 +343,14 @@ variants = [
   ("QSSR 900p to 1440p", "VIVR VR only. Render 1600x900 and resolve to the 2560x1440 scene target before post effects.", "VIVR QSSR, based on ZiZc3 and HSgod", render(900/2160, 1440/2160)),
   ("QSSR 720p to 1440p", "VIVR VR only. Render 1280x720 and resolve to 2560x1440 before post effects.", "VIVR QSSR, based on ZiZc3 and HSgod", render(720/2160, 1440/2160)),
   ("QSSR 900p to 1080p", "VIVR VR only. Render 1600x900 and resolve to 1920x1080 before post effects.", "VIVR QSSR, based on ZiZc3 and HSgod", render(900/2160, 1080/2160)),
+  ("QSSR 720p to 2160p", "VIVR VR only, experimental. Render 1280x720 and resolve to the 3840x2160 scene target before post effects.", "VIVR QSSR, based on ZiZc3 and HSgod", render(720/2160, 1.0)),
+]
+# VI.QSSR 17dc300, checked against PPSA38500 01.002.001. Select the
+# renderer's own automatic sampler update. Balanced omits its extra -1.
+q_mip = [(0x066ebac5, "418b86a8000000", "b8010000006690")]
+variants += [
+    ("QSSR balanced mip bias", "720p to 1440p VR only. Use scale bias without the extra level. Mutually exclusive with Auto.", "VIVR, inspired by Clippy95", q_mip + [(0x066ecdba, "c5fa5805eae29803", "0f1f840000000000")]),
+    ("QSSR automatic mip bias", "720p to 1440p VR only. Use the full automatic texture bias. Mutually exclusive with Balanced.", "VIVR, inspired by Clippy95", q_mip),
 ]
 # Keep the compatibility patch that disables PSSR. Exclude the Pro renderer and presets.
 variants = [entry for entry in variants if entry[3] is pssr_off or not
@@ -371,8 +379,9 @@ print("wrote", OUT)
 # optional 3rd argument: the same patches as a C table for the one payload, which applies the ones switched on
 # (/data/vivr/ps5-fg-patch-<id>, the in-game menu's "Game patches" page) at launch - no PS Patch System needed
 if len(sys.argv) > 3:
-    ids = {"QSSR 900p to 1080p": "res-qssr-900hd", "QSSR 900p to 1440p": "res-qssr-900", "QSSR 1116p": "res-qssr-1116", "QSSR 720p to 1080p": "res-qssr-720",
-           "QSSR 720p to 1440p": "res-qssr-720x2",
+    ids = {"QSSR balanced mip": "q-mip-balanced", "QSSR automatic mip": "q-mip-auto",
+           "QSSR 900p to 1080p": "res-qssr-900hd", "QSSR 900p to 1440p": "res-qssr-900", "QSSR 1116p": "res-qssr-1116", "QSSR 720p to 1080p": "res-qssr-720",
+           "QSSR 720p to 1440p": "res-qssr-720x2", "QSSR 720p to 2160p": "res-qssr-720x3",
            "VR 40 FPS (headset": "fps-vr40", "VR 40 FPS (forced": "fps-vr40-tv",
            "60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off (": "pssr-off", "GPU memory": "gpumem",
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",

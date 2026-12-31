@@ -15,17 +15,28 @@ layout(std430,set=0,binding=4) buffer Planes {
 layout(std430,set=0,binding=5) buffer Check { uint tag[]; } checkData;
 // Only until the next snapshot. Retain the game's original reversed
 // depth as float bits. Recovering it from 1-z would lose far precision.
-layout(std430,set=0,binding=6) writeonly buffer Early { uvec2 px[]; } early;
+layout(std430,set=0,binding=6) buffer Early { uvec2 px[]; } early;
+#ifdef QSSR_HISTORY
+layout(set=0,binding=7,rgba16f) uniform writeonly image2D history;
+#endif
 
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     uint at=pc.proofAt+16u*pc.slot;
-    if (pc.phase==0u) {
+    uint phase=pc.phase&3u;
+    bool reverseZ=(pc.phase&4u)!=0u, direct=(pc.phase&8u)!=0u;
+#ifdef QSSR_HISTORY
+    if (phase==3u) {
+        // Only a validated, distinct 2560x1440 history UAV reaches this pass.
+        imageStore(history,p,texelFetch(resolved,p,0));
+        return;
+    }
+#endif
+    if (phase==0u) {
         if (uint(p.x)>=pc.width || uint(p.y)>=pc.height) return;
         uint i=uint(p.y)*pc.width+uint(p.x), n=pc.width*pc.height;
         vec2 mv=texelFetch(motionTex,p,0).xy;
         float z=texelFetch(depthTex,p,0).r;
-        vec4 c=texelFetch(sceneTex,p,0);
         // The game's no-motion marker is not a damaged vector. Count
         // implausible samples once per 8x8 block, before sanitizing.
         bool validZ=z>=0. && z<=1.;
@@ -35,17 +46,21 @@ void main() {
             atomicAdd(q.words[at+2u],1u);
         uint packedMV=validMV ? packHalf2x16(mv) : 0u;
         early.px[i]=uvec2(packedMV,floatBitsToUint(validZ ? z : 0.));
-        q.words[3u*n+i]=floatBitsToUint(validZ ? 1.-z : 1.);
+        if (direct) return;
+        vec4 c=texelFetch(sceneTex,p,0);
+        q.words[3u*n+i]=floatBitsToUint(reverseZ ? (validZ ? z : 0.) : (validZ ? 1.-z : 1.));
         q.words[2u*n+i]=packedMV;
         q.words[2u*i]=packHalf2x16(c.rg);
         q.words[2u*i+1u]=packHalf2x16(c.ba);
     } else {
-        if (pc.phase == 2u) {
-            uint j = uint(p.y*8+p.x), n = pc.width*pc.height;
+        if (phase == 2u) {
+            uint j = uint(p.y*8+p.x);
             uvec2 pos = ((uvec2(p)*2u+1u)*uvec2(pc.width,pc.height))/16u;
             uint i = pos.y*pc.width + pos.x;
-            checkData.tag[32u+2u*j] = q.words[3u*n+i];
-            checkData.tag[33u+2u*j] = q.words[2u*n+i];
+            // The late comparator always expects near-zero depth.
+            uvec2 snapshot = early.px[i];
+            checkData.tag[32u+2u*j] = floatBitsToUint(1.-uintBitsToFloat(snapshot.y));
+            checkData.tag[33u+2u*j] = snapshot.x;
         }
         if (any(notEqual(p,ivec2(0)))) return;
         // QSSR writes the game's own FP16 target. Read a single texel

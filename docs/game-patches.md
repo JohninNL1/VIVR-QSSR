@@ -462,7 +462,14 @@ The new `res-qssr-720x2` combines `abaaaa3e` (720/2160) and `abaa2a3f` (1440/216
 at the same checked site. The expected grids are 160 × 90 and 320 × 180. The existing 720p
 option would also reduce output to 1080p. This separate choice retains the 1440p scene target
 and reduces input pixels by 36% versus 900p. The 1440p post-processing cost remains.
-No new code area is used.
+The experimental `res-qssr-720x3` uses `abaaaa3e` (720/2160) and `0000803f` (1.0)
+to request 1280 × 720 → 3840 × 2160 at the same checked site. The expected dispatch
+grids are 160 × 90 then 480 × 270. Selecting the existing 4K stereo intermediate alone
+leaves the scene target unchanged. The PS5_QSSRProbe context request for 3840 × 2160
+was `0x0a290000` bytes aligned to `0x10000`. This exceeds the previous 96 MiB cap,
+so only this verified shape and size pair gets an exception. Both 30 and 40 fps use the
+4636 MiB TileHeap recipe here. Larger output targets can increase post-processing cost
+and game heap pressure. No new code area is used. VI 4K is not hardware-validated.
 The normal resolution patches retain identical input and output scales.
 
 On 2026-12-30 the 30→60 profile produced the expected 248 × 140 and 320 × 180 dispatch grids.
@@ -701,3 +708,18 @@ Learned while finding the patches above; runtime addresses, 01.002.001.
   immediates and registered tables, and expect GTA V's names to be missing.
 - **Text padding for caves.** Map the live padding (0x9369300..0x936c000) before choosing a cave: on this console
   the loader's own pieces already fill 0x9369300..0x9369b7d.
+
+## QSSR texture bias at 720p → 1440p
+
+Low-resolution texture selection may limit reconstructed detail. On the verified 01.002.001
+dump, fallback apply selects the sampler mode and AUTO computes a log ratio and adds −1.
+Clippy95/VI.QSSR commit 17dc300 requests Auto while recording. Here the loader selects one
+launch patch for the 2× VR profile after the normal renderer fingerprint check.
+
+* AUTO and BALANCED replace the mode read at 0x066ebac5 (418b86a8000000 → b8010000006690)
+  with mode 1. GTA still computes and publishes its own sampler state.
+* BALANCED also omits the extra −1 at 0x066ecdba (c5fa5805eae29803 → 0f1f840000000000).
+  Expected biases are −1 for BALANCED and −2 for AUTO. Verify the logged value on hardware.
+* STOCK and CONTROL request neither change. The selected bias persists on TAA fallback
+  until relaunch. Finer textures can increase streaming pressure and foliage sparkle.
+  This changes sampler selection only. Draw distance and the Pro renderer are unrelated.

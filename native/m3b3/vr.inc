@@ -80,7 +80,10 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_GAME_PATCHES_FILE VIVR_DIR "ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
 enum { VR_Q_PENDING, VR_Q_TAA, VR_Q_ACTIVE };
 static int g_vr_q_status = VR_Q_PENDING; /* Only a retired slot with a finite sample counts as active. */
+// Only use the reconstruction-specific eye filter after GPU confirmation.
+static int g_vr_q_eye = -1;
 static bool g_vr_profile_supported;
+static bool g_vr_4k_patch; // only set from this process's applied patch list
 static void vr_profile_init()
 {
     char launch[256];
@@ -96,26 +99,32 @@ static void vr_profile_init()
     g_vr_profile = vr_profile_select(g_vr_profile_supported, strncmp(launch, "vr\n", 3) == 0, mode);
     g_vr_scene = vr_scene_for(g_vr_profile, render, target);
     g_vr_gen = vr_gen_for(g_vr_profile, gen);
-    if (g_vr_profile == VR_QSSR_40)
+    const bool uhd = vr_qssr_4k(g_vr_scene);
+    if (g_vr_profile == VR_QSSR_40 || uhd)
     {
-        /* Do not run 40 fps on a fixed 1/30 simulation step. The loader
-         * reads back the code sites. Only the data word is readable here. */
+        /* The loader reads back the code sites. An external resolution
+         * patch or an old session's report must not authorize 4K. */
         char state[2048];
         int owner = -1;
         const bool current = sw_read_file(VR_GAME_PATCHES_FILE, state, sizeof(state)) > 0 &&
                              sscanf(state, "# pid %d", &owner) == 1 && owner == pid;
-        const bool applied = current && (strstr(state, "\n" VR_40_ID "\n") || strstr(state, "\n" VR_40_TV_ID "\n"));
-        g_vr_profile = vr_profile_confirm(g_vr_profile, applied, *GT_STEP == GT_STEP_PATCHED);
-        if (g_vr_gen != VR_GEN_OFF && g_vr_scene.ih == 720 && g_vr_scene.oh == 1440)
+        g_vr_4k_patch = uhd && current && strstr(state, "\n" VR_720_X3_ID "\n");
+        if (g_vr_profile == VR_QSSR_40)
+        {
+            const bool applied = current && (strstr(state, "\n" VR_40_ID "\n") || strstr(state, "\n" VR_40_TV_ID "\n"));
+            g_vr_profile = vr_profile_confirm(g_vr_profile, applied, *GT_STEP == GT_STEP_PATCHED);
+            if (g_vr_profile != VR_QSSR_40)
+                flog(VIVR_DIR "ps5-worker.txt", "QSSR 40: no verified timing patch, using a 30 fps game cap\n");
+        }
+        if (g_vr_gen != VR_GEN_OFF && g_vr_scene.ih == 720 && (g_vr_scene.oh == 1440 || uhd))
         {
             char path[16] = {};
             int requested = VR_FG_1440;
             if (sw_read_file(VR_40_FG_FLAG, path, sizeof(path)) > 0)
                 requested = (path[1] == 0 || path[1] == '\n' || path[1] == '\r') ? path[0] - '0' : VR_FG_4K;
-            g_vr_fg_path = vr_fg_path(g_vr_profile, g_vr_scene, requested, current && strstr(state, "\n" VR_720_X2_ID "\n"));
+            const bool patched = uhd ? g_vr_4k_patch : current && strstr(state, "\n" VR_720_X2_ID "\n");
+            g_vr_fg_path = vr_fg_path(g_vr_profile, g_vr_scene, requested, patched);
         }
-        if (g_vr_profile != VR_QSSR_40)
-            flog(VIVR_DIR "ps5-worker.txt", "QSSR 40: no verified timing patch, using a 30 fps game cap\n");
     }
 }
 #define VR_MODE_90HZ UINT64_C(0x2000c)
@@ -1333,15 +1342,19 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         if (eye_ok && land_ok)
         {
             const uint64_t left = vr_log_free_dmem("after eye buffer");
-            if (left >= VR_HMD2_RESERVE || g_vr_eye_scale <= 1.0f)
+            // 4K also needs 162.56 MiB of context, 14.06 MiB of planes,
+            // 2.5 MiB of commands and some alignment/table space. If an
+            // enlarged eye scale crowds that out, try the next scale.
+            const uint64_t required = VR_HMD2_RESERVE + (g_vr_4k_patch ? (UINT64_C(184) << 20) : 0);
+            if (left >= required || g_vr_eye_scale <= 1.0f)
             {
                 if (left < VR_HMD2_RESERVE)
                     flog(VR_LOG, "stereo: only %llu MiB left for the headset's %llu at scale 1.00 - its output may not "
                          "start\n", (unsigned long long)(left >> 20), (unsigned long long)(VR_HMD2_RESERVE >> 20));
                 break;
             }
-            flog(VR_LOG, "stereo: scale %.2f leaves %llu MiB, the headset needs %llu - a smaller scale\n",
-                 (double)g_vr_eye_scale, (unsigned long long)(left >> 20), (unsigned long long)(VR_HMD2_RESERVE >> 20));
+            flog(VR_LOG, "stereo: scale %.2f leaves %llu MiB, headset and reconstruction need %llu - a smaller scale\n",
+                 (double)g_vr_eye_scale, (unsigned long long)(left >> 20), (unsigned long long)(required >> 20));
         }
         else
             flog(VR_LOG, "stereo: eye/land allocation FAILED at scale %.2f (eye %s, land %s)\n",
@@ -3568,7 +3581,9 @@ static bool vr_record_begin(uint64_t seq)
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
     pc.fov[4] = g_vr_fov[2];
     pc.fov[5] = g_vr_fov[3];
-    pc.sharp = g_vr_sharp;
+    const int eyeSharp = __atomic_load_n(&g_vr_q_status, __ATOMIC_ACQUIRE) == VR_Q_ACTIVE
+                               ? __atomic_load_n(&g_vr_q_eye, __ATOMIC_RELAXED) : -1;
+    pc.sharp = eyeSharp < 0 ? g_vr_sharp : float(eyeSharp) * .01f;
     pc.white = g_vr_white;
     vr_ui_take(); /* a new UI-layer descriptor, installed here on the recording thread (vr_ui_poll) */
     /* the HUD pulled in: not while paused - the pause menu's layer is see-through over the world GTA draws again

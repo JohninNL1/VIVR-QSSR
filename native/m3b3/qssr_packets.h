@@ -52,7 +52,7 @@ inline bool inspect(const uint32_t *src, unsigned n, bool reset, unsigned &words
 // the output grid, all with groups of eight. Decode exactly one span.
 struct Plan
 {
-    unsigned at, restore, tail;
+    unsigned at, restore, tail, first;
 };
 inline unsigned op(uint32_t h) { return h >> 30 == 2 ? 0x10 : (h >> 8) & 255; }
 inline unsigned sizeOf(uint32_t h) { return h >> 30 == 2 ? 1 : length(h); }
@@ -75,6 +75,8 @@ inline bool plan(const uint32_t *p, unsigned n, bool extra, Plan &r, unsigned iw
             if (k != 5 || (p[i] & 1u) || p[i + 1] != (passes ? (ow + 7) / 8 : (iw + 7) / 8) ||
                 p[i + 2] != (passes ? (oh + 7) / 8 : (ih + 7) / 8) || p[i + 3] != 1 || !setup)
                 return false;
+            if (!passes)
+                r.first = i;
             if (++passes == 2)
                 r.at = i;
             setup = 0;
@@ -137,19 +139,55 @@ inline unsigned copyPackets(uint32_t *out, const uint32_t *p, unsigned n, bool s
     return used;
 }
 
+// Only the two-grid DEV.7 stream may retire the first pass. Require
+// the game's self-contained release/wait pairs, no executable suffix,
+// and no predicated dispatches. Unknown streams keep preparation.
+inline bool canSkipPrep(const uint32_t *p, unsigned n, const Plan &r)
+{
+    if (n != 97 || r.first != 48 || r.at != 92 || r.tail || op(p[0]) != 0x50 || sizeOf(p[0]) != 7)
+        return false;
+    unsigned i = 7;
+    for (unsigned pass = 0; pass < 2; ++pass)
+    {
+        const unsigned codes[] = {0x49, 0x79, 0x3c, 0x79, 0x58, 0x63, 0x76, 0x15};
+        const unsigned sizes[] = {8, 4, 7, 3, 8, 5, pass ? 4u : 6u, 5};
+        const auto *release = p + i;
+        for (unsigned j = 0; j < 8; ++j)
+        {
+            if (i + sizes[j] > n || op(p[i]) != codes[j] || sizeOf(p[i]) != sizes[j] || (p[i] & 1u))
+                return false;
+            if (j == 2 && ((release[2] & ~0x10000u) != 0x20000000u ||
+                           ((p[i+1] & ~0x100u) != 0x13u && (p[i+1] & ~0x100u) != 0x15u) || p[i+2] != release[3] || p[i+3] != release[4] ||
+                           (release[5] & p[i+5]) != p[i+4]))
+                return false;
+            i += sizes[j];
+        }
+    }
+    return i == n;
+}
+
+enum class StockWork { ResolveOnly, SkipBoth, KeepBoth };
 inline bool replace(uint32_t *p, unsigned n, bool extra, const uint32_t *work, unsigned words, uint32_t *extension,
-                    unsigned room, unsigned iw, unsigned ih, unsigned ow, unsigned oh)
+                    unsigned room, unsigned iw, unsigned ih, unsigned ow, unsigned oh,
+                    StockWork policy = StockWork::ResolveOnly)
 {
     Plan r;
     if (!plan(p, n, extra, r, iw, ih, ow, oh) || !words || extension != p + n || words > room ||
         r.restore + r.tail > room - words)
+        return false;
+    if (policy == StockWork::SkipBoth && (extra || !canSkipPrep(p, n, r)))
+        return false;
+    if (policy == StockWork::KeepBoth && (extra || r.at + 5 != n))
         return false;
     memcpy(extension, work, words * 4);
     unsigned used = words + copyPackets(extension + words, p, r.at, true);
     used += copyPackets(extension + used, p + r.at + 5, n - r.at - 5, false);
     while (used < room)
         extension[used++] = 0xffff1000u;
-    p[r.at] = 0xc0001000u | ((n - r.at - 2) << 16);
+    if (policy != StockWork::KeepBoth)
+        p[r.at] = 0xc0001000u | ((n - r.at - 2) << 16);
+    if (policy == StockWork::SkipBoth)
+        p[r.first] = 0xc0031000u;
     return true;
 }
 
@@ -173,5 +211,18 @@ inline bool surfaces(const uint32_t in[3][8], const uint32_t *uav, const uint32_
         if (sameBase(in[i], uav))
             return false;
     return true;
+}
+// PSML uses the opposite projection multiplier to the fallback TAA
+// renderer in 01.002.001. Its recorder forwards the sample in pixels.
+inline float dispatchJitter(float sample, bool match) { return match ? -sample : sample; }
+inline unsigned options(bool reversed, bool exposure, float sharpness)
+{
+    return (reversed ? 1u : 0u) | (exposure ? 2u : 0u) | (sharpness > 0.f ? 8u : 0u);
+}
+inline bool historyPair(const uint32_t in[3][8], const uint32_t *scene, const uint32_t *uav, const uint32_t *srv)
+{
+    return surface(scene, 2560, 1440, 0x47) && surfaces(in, uav, srv, 1280, 720, 2560, 1440) &&
+           !sameBase(scene, uav) &&
+           !memcmp(scene + 2, uav + 2, 6 * sizeof(uint32_t));
 }
 } // namespace vq

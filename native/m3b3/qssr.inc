@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Native Mfsr2b ABI adapted from PS5_Vulkan runtime/qssr (MIT,
 // Copyright (C) 2026 Mihawk) and Longshot's qssr_stream (GPL-3.0-or-later).
-// The owner supplies the exact same staged module as Longshot. No RADV,
+// Projection, mask and history handling informed by Clippy95/VI.QSSR
+// (17dc300), checked against the local 01.002.001 renderer. No RADV,
 // vkQueueWaitIdle, independent submit or second reconstruction of the display copy.
 #include "qssr_spv.h"
 #include "qssr_packets.h"
@@ -41,7 +42,17 @@ struct Parameters
     float sharpness;
     uint32_t pad[4];
 };
-static_assert(sizeof(Parameters) == 128 && offsetof(Parameters, reset) == 0x64);
+static_assert(sizeof(Parameters) == 128 && offsetof(Parameters, reset) == 0x64 &&
+              offsetof(Parameters, options) == 0x68 && offsetof(Parameters, sharpness) == 0x6c &&
+              offsetof(Parameters, jx) == 0x44);
+struct Quality
+{
+    bool enabled, exposure, match, history, reversed, direct;
+    float detail;
+};
+static Quality quality;
+static unsigned passCount() { return quality.history ? 3u : 2u; }
+static unsigned textureCount() { return quality.history ? 5u : 4u; }
 using Dispatch = int32_t (*)(const void *, Commands *, const void *);
 static Dispatch dispatch;
 static void *context;
@@ -53,12 +64,13 @@ static bool ready, sampleLayout;
 struct Pass
 {
     uint32_t words[128];
-    uint32_t *binding[4];
+    uint32_t *binding[5];
     unsigned count;
 };
 struct Slot
 {
-    Pass pass[2];
+    Pass pass[3];
+    bool copied;
     bool busy;
 };
 static Slot slots[CMD_RING];
@@ -152,11 +164,12 @@ static bool verified()
 static bool makePipeline(VkDevice dev, VkBuffer storage)
 {
     const VkDescriptorType tex = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, buf = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    VkDescriptorSetLayoutBinding bindings[7] = {};
+    VkDescriptorSetLayoutBinding bindings[8] = {};
     for (unsigned i = 0; i < 7; ++i)
         bindings[i] = {i, i < 4 ? tex : buf, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    di.bindingCount = 7;
+    bindings[7] = {7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    di.bindingCount = quality.history ? 8 : 7;
     di.pBindings = bindings;
     VkDescriptorSetLayout dsl{};
     if (vkCreateDescriptorSetLayout(dev, &di, nullptr, &dsl))
@@ -168,10 +181,10 @@ static bool makePipeline(VkDevice dev, VkBuffer storage)
     li.pPushConstantRanges = &range;
     if (vkCreatePipelineLayout(dev, &li, nullptr, &layout))
         return false;
-    VkDescriptorPoolSize sizes[] = {{tex, 4}, {buf, 3}};
+    VkDescriptorPoolSize sizes[] = {{tex, 4}, {buf, 3}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = 1;
-    pi.poolSizeCount = 2;
+    pi.poolSizeCount = quality.history ? 3 : 2;
     pi.pPoolSizes = sizes;
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     if (vkCreateDescriptorPool(dev, &pi, nullptr, &ai.descriptorPool))
@@ -190,10 +203,12 @@ static bool makePipeline(VkDevice dev, VkBuffer storage)
     // The QSSR input and the MOTION snapshot run in that order on
     // VI's graphics stream. The scatter key buffer is dead between them.
     w.buffer(g_fg_keys, size_t(FG_RW) * FG_RH * 8u);
+    if (quality.history)
+        w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_fg_stab[0]);
     w.commit(dev);
     VkShaderModuleCreateInfo si{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    si.codeSize = sizeof(g_qssr_spv);
-    si.pCode = g_qssr_spv;
+    si.codeSize = quality.history ? sizeof(g_qssr_history_spv) : sizeof(g_qssr_spv);
+    si.pCode = quality.history ? g_qssr_history_spv : g_qssr_spv;
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.layout = layout;
     ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -211,16 +226,16 @@ static bool makePipeline(VkDevice dev, VkBuffer storage)
 // instead of assuming compiler binding offsets. No Vulkan on the render thread.
 static bool prepare(VkDevice dev)
 {
-    VkCommandBuffer cmd[CMD_RING * 2]{};
+    VkCommandBuffer cmd[CMD_RING * 3]{};
     VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     ai.commandPool = g_pool;
     ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    ai.commandBufferCount = CMD_RING * 2;
+    ai.commandBufferCount = CMD_RING * passCount();
     if (vkAllocateCommandBuffers(dev, &ai, cmd))
         return false;
-    VkImageView views[]{g_mv_views[0], g_mv_views[1], g_mv_views[2], g_fg_dil};
-    uint32_t tags[4][8]{};
-    for (unsigned i = 0; i < 4; ++i)
+    VkImageView views[]{g_mv_views[0], g_mv_views[1], g_mv_views[2], g_fg_dil, g_fg_stab[0]};
+    uint32_t tags[5][8]{};
+    for (unsigned i = 0; i < textureCount(); ++i)
     {
         describe(tags[i], 256 * i, 8, 8, 0x47, 0xfac);
         ps5vk_ps5_set_raw_view(views[i], tags[i]);
@@ -233,9 +248,12 @@ static bool prepare(VkDevice dev)
             return false;
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
-        const uint32_t pc[] = {phase && g_fg_check_on ? 2u : phase, index, iw, ih, planes / 4};
+        const unsigned operation = phase == 2 ? 3u : (phase && g_fg_check_on ? 2u : phase);
+        const uint32_t pc[] = {operation | (quality.reversed ? 4u : 0u) | (quality.direct ? 8u : 0u),
+                               index, iw, ih, planes / 4};
         vkCmdPushConstants(c, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
-        vkCmdDispatch(c, phase ? 1 : (iw + 7) / 8, phase ? 1 : (ih + 7) / 8, 1);
+        vkCmdDispatch(c, phase == 2 ? ow / 8 : phase ? 1 : (iw + 7) / 8,
+                         phase == 2 ? oh / 8 : phase ? 1 : (ih + 7) / 8, 1);
         Table t{};
         const unsigned tables = ps5vk_debug_descriptor_tables(dev,&t,1);
         const int ended = vkEndCommandBuffer(c);
@@ -244,7 +262,7 @@ static bool prepare(VkDevice dev)
             flog(logfile,"QSSR: table check failed, count %u set %u bytes %zu end %d\n",tables,t.set,t.bytes,ended);
             return false;
         }
-        for (unsigned i = 0; i < 4; ++i)
+        for (unsigned i = 0; i < textureCount(); ++i)
         {
             for (size_t j = 0; j + 8 <= t.bytes / 4; ++j)
                 if (!memcmp(t.words + j, tags[i], 32))
@@ -280,10 +298,10 @@ static bool prepare(VkDevice dev)
         return false;
     };
     bool ok = true;
-    for (unsigned i = 0; ok && i < CMD_RING * 2; ++i)
-        ok = build(cmd[i], i / 2, i % 2);
-    for (auto v : views)
-        ps5vk_ps5_set_raw_view(v, nullptr);
+    for (unsigned i = 0; ok && i < ai.commandBufferCount; ++i)
+        ok = build(cmd[i], i / passCount(), i % passCount());
+    for (unsigned i = 0; i < textureCount(); ++i)
+        ps5vk_ps5_set_raw_view(views[i], nullptr);
     flog(logfile, "QSSR: preparation tables %s, input %u words, probe %u words\n", ok ? "ready" : "failed",
          slots[0].pass[0].count, slots[0].pass[1].count);
     return ok;
@@ -300,10 +318,27 @@ static const char *start(VmaAllocator allocator)
     ih = g_vr_scene.ih;
     ow = g_vr_scene.ow;
     oh = g_vr_scene.oh;
+    if (oh == 2160 && (!vr_qssr_4k(g_vr_scene) || !g_vr_4k_patch))
+        return "4K scene patch not verified for this launch";
     if (!iw || iw > FG_RW || !ih || ih > FG_RH)
         return "motion scratch extent";
     pixels = iw * ih;
-    planes = pixels * 16; // output goes directly to the validated scene UAV
+    if (vr_qssr_2x(g_vr_profile, g_vr_scene) && vr_read_number(VR_Q_QUALITY, 1, 0, 1) == 1)
+    {
+        quality.enabled = true;
+        quality.exposure = vr_read_number(VR_Q_EXPOSURE, 1, 0, 1) == 1;
+        quality.match = vr_read_number(VR_Q_JITTER, 1, 0, 1) == 1;
+        quality.detail = vr_read_number(VR_Q_DETAIL, 15, 0, 100) * .01f;
+        quality.history = vr_read_number(VR_Q_HISTORY, 1, 0, 1) == 1;
+        const int input = int(vr_read_number(VR_Q_INPUT, VR_INPUT_REVERSED, 0, VR_INPUT_NATIVE));
+        quality.direct = input == VR_INPUT_NATIVE;
+        quality.reversed = input != VR_INPUT_LINEAR;
+        const int eye = int(vr_read_number(VR_Q_EYE, 50, -1, 100));
+        __atomic_store_n(&g_vr_q_eye, eye, __ATOMIC_RELAXED);
+        flog(logfile, "QSSR: enhanced 2x, inputs %d, exposure %d, jitter match %d, scene %.2f eye %d, history %d\n",
+             input, int(quality.exposure), int(quality.match), double(quality.detail), eye, int(quality.history));
+    }
+    planes = quality.direct ? 0u : pixels * 16; // early stereo copy lives independently in MOTION scratch
     // A CPU write to a new slot must not dirty a neighbour's GPU result.
     workspace = planes + 64u * CMD_RING;
     if (pixels % 64 || planes % 256)
@@ -341,9 +376,14 @@ static const char *start(VmaAllocator allocator)
         rc = requirements(req, args, nullptr, nullptr);
     flog(logfile, "QSSR: init/requirements %#x, context %llu bytes, alignment %llu\n", rc, (unsigned long long)req[0],
          (unsigned long long)req[1]);
-    if (rc || !req[0] || req[0] > (96u << 20) || !req[1] || (req[1] & (req[1] - 1)))
+    if (rc || !vr_qssr_context_ok(g_vr_scene, req[0], req[1]))
         return "unsupported context";
-    if (vr_log_free_dmem("before QSSR") < VR_HMD2_RESERVE + req[0] + workspace + 65536 + CMD_RING * stride)
+    const uint64_t available = vr_log_free_dmem("before QSSR");
+    const uint64_t need = VR_HMD2_RESERVE + req[0] + workspace + 65536 + CMD_RING * stride;
+    if (oh == 2160)
+        flog(logfile, "QSSR: experimental 720p to 4K, largest extent %llu bytes, need at least %llu including Hmd2\n",
+             (unsigned long long)available, (unsigned long long)need);
+    if (available < need)
         return "keeping Hmd2 memory free";
     int64_t phys = -1;
     if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), req[0], req[1], 12, &phys) || phys < 0)
@@ -457,9 +497,25 @@ struct Target
 {
     dcbp_head *cb;
     dcbp_head before;
-    uint32_t uav[8], srv[8];
-    bool extra;
+    uint32_t uav[8], srv[8], history[8];
+    bool extra, masks, copy;
 };
+// 01.002.001 TAA binds the current history UAV and rotates its selectors
+// at the frame boundary. Only use the matching pair for this invocation.
+static bool captureHistory(Target &t, uint64_t self)
+{
+    if (!quality.history || t.extra || !mapped(self, 0x298))
+        return false;
+    const auto *v = reinterpret_cast<const uint8_t *>(self);
+    unsigned index = v[0x1d0];
+    if (index > 1 || v[0x1d1] != (index ^ 1) || *reinterpret_cast<const uint32_t *>(v + 0x9c))
+        return false;
+    const auto resource = field(mv_ld(self, 0x278 + 8 * index), 8);
+    const auto writeView = mv_ld(self, 0x288 + 8 * index);
+    uint32_t read[8];
+    return resource && field(writeView, 8) == resource && view(writeView, t.history) &&
+           view(field(resource, 0x28), read) && historyPair(g_mv_words, t.uav, t.history, read);
+}
 static bool capture(Target &t, uint64_t self)
 {
     t.cb = renderHead();
@@ -486,7 +542,18 @@ static bool capture(Target &t, uint64_t self)
         if (src && src != resource)
             return false;
     }
-    return surfaces(g_mv_words, t.uav, t.srv, iw, ih, ow, oh);
+    if (!surfaces(g_mv_words, t.uav, t.srv, iw, ih, ow, oh))
+        return false;
+    if (quality.enabled)
+    {
+        if (t.extra || (g_mv_in[12] & 255u) > 1u)
+            return false; // auxiliary view or unknown mask contract belongs to GTA
+        t.masks = (g_mv_in[12] & 255u) == 1;
+        if (t.masks && (!g_mv_in[14] || !g_mv_in[17]))
+            return false;
+        t.copy = captureHistory(t, self);
+    }
+    return true;
 }
 
 // VIVR's ps5vk release/wait, private to the slot. The final marker
@@ -507,6 +574,8 @@ static void stamp(uint32_t *&p, uintptr_t a)
 }
 
 static bool previous, stopped;
+static uint64_t copies, masked, skippedPrep, auxiliary;
+static uint32_t lastFlip;
 static const char *reconstruct(const Target &t, uint64_t self, bool draw)
 {
     auto &cb = *t.cb;
@@ -545,6 +614,15 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
     }
     if (!draw)
         return "stock layout matched, QSSR unavailable";
+    // When the game also needs its auxiliary outputs, retain both
+    // original dispatches and append QSSR colour only. Never supply
+    // those handles as a particle mask or reuse them across frames.
+    const bool retain = t.masks || (quality.history && !t.copy);
+    const auto policy = retain ? StockWork::KeepBoth :
+                        quality.direct && canSkipPrep(t.before.up, n, r) ?
+                        StockWork::SkipBoth : StockWork::ResolveOnly;
+    if (retain && r.at + 5 != n)
+        return "stock mask or history pass has follow-up work";
     const unsigned index = unsigned(accepted % CMD_RING);
     Slot &s = slots[index];
     uint32_t *cmd = slotData(index);
@@ -569,14 +647,29 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
             flog(logfile, "QSSR: GPU completed %llu, linear %.4f %.4f %.4f, input %.3f module %.3f readback %.3f ms\n",
                  (unsigned long long)completed, double(rgb[0]), double(rgb[1]), double(rgb[2]),
                  double(sync[2] - sync[1]) * 1e-5, double(sync[3] - sync[2]) * 1e-5, double(sync[4] - sync[3]) * 1e-5);
+        if (quality.enabled && (completed == 1 || completed % 900 == 0 || (g_vr_timing_on && completed % 30 == 0)))
+            flog(logfile, "QSSR 2x: GPU history %.3f ms, recorded copies %llu mask frames %llu aux %llu prep skipped %llu\n",
+                 s.copied ? double(sync[5] - sync[4]) * 1e-5 : 0.0, (unsigned long long)copies,
+                 (unsigned long long)masked, (unsigned long long)auxiliary, (unsigned long long)skippedPrep);
         s.busy = false;
     }
 
     alignas(64) uint32_t desc[4][16]{};
     memcpy(desc[0], t.uav, sizeof(t.uav));
-    describe(desc[1], 0, iw, ih, 0x47, 0xfac);
-    describe(desc[2], pixels * 8, iw, ih, 0x1d, 0x22c);
-    describe(desc[3], pixels * 12, iw, ih, 0x16, 0x204);
+    if (quality.direct)
+    {
+        // Read exactly the current scene, motion and depth SRVs. The
+        // earlier descriptor validation checks formats, sizes and aliases.
+        memcpy(desc[1], g_mv_words[2], 32);
+        memcpy(desc[2], g_mv_words[0], 32);
+        memcpy(desc[3], g_mv_words[1], 32);
+    }
+    else
+    {
+        describe(desc[1], 0, iw, ih, 0x47, 0xfac);
+        describe(desc[2], pixels * 8, iw, ih, 0x1d, 0x22c);
+        describe(desc[3], pixels * 12, iw, ih, 0x16, 0x204);
+    }
     alignas(64) Parameters p{};
     for (unsigned i = 0; i < 4; ++i)
         p.images[i] = uintptr_t(desc[i]);
@@ -590,14 +683,20 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
     if (!(p.jx >= -0.51f && p.jx <= 0.51f && p.jy >= -0.51f && p.jy <= 0.51f && p.nearZ >= .005f && p.nearZ <= 5.f &&
           p.farZ > p.nearZ && p.farZ <= 1000000.f))
         return "camera or jitter outside range";
-    p.sharpness = .5f;
+    const float rawX = p.jx, rawY = p.jy;
+    p.jx = dispatchJitter(rawX, quality.match);
+    p.jy = dispatchJitter(rawY, quality.match);
+    p.sharpness = quality.detail;
+    p.options = options(quality.reversed, quality.exposure, p.sharpness);
+    const uint32_t flip = uint32_t(__atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE) + 1);
     const uint64_t now = sceKernelGetProcessTime();
-    p.reset = !previous || g_mv_cuts != lastCut || now - lastTime > 200000;
+    p.reset = !previous || g_mv_cuts != lastCut || now - lastTime > 200000 ||
+              (quality.enabled && flip != lastFlip + 1u);
     memset(cmd, 0, block + 64);
     // Ownership follows the game's flip, not the number of QSSR
     // dispatches. A skipped resolve must never shift the ring by one.
     memset(proof, 0, 16);
-    proof[1] = uint32_t(__atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE) + 1);
+    proof[1] = flip;
     proof[3] = p.reset;
     ps5vk_flush_cpu_cache(proof, 16);
     Commands c{cmd, cmd + block / 4, cmd, cmd + block / 4};
@@ -615,11 +714,13 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
         stopped = true;
         return "unexpected module packets";
     }
-    for (auto &pass : s.pass)
+    for (unsigned k = 0; k < (t.copy ? 3u : 2u); ++k)
     {
-        for (unsigned i = 0; i < 4; ++i)
+        Pass &pass = s.pass[k];
+        for (unsigned i = 0; i < textureCount(); ++i)
         {
-            memcpy(pass.binding[i], i == 3 ? t.srv : g_mv_words[i], 32);
+            const uint32_t *binding = i < 3 ? g_mv_words[i] : i == 3 ? t.srv : t.copy ? t.history : t.uav;
+            memcpy(pass.binding[i], binding, 32);
             ps5vk_flush_cpu_cache(pass.binding[i], 32);
         }
     }
@@ -638,6 +739,12 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
     memcpy(w, s.pass[1].words, s.pass[1].count * 4);
     w += s.pass[1].count;
     stamp(w, uintptr_t(sync + 4));
+    if (t.copy)
+    {
+        memcpy(w, s.pass[2].words, s.pass[2].count * 4);
+        w += s.pass[2].count;
+        stamp(w, uintptr_t(sync + 5));
+    }
     barrier(w, uintptr_t(sync), 4);
 
     const unsigned length = unsigned(w - work), need = length + r.restore + r.tail;
@@ -648,13 +755,27 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
     uint32_t *ext = sceAgcCbNop(t.cb, need);
     if (ext != reinterpret_cast<uint32_t *>(end) || cb.bottom != t.before.bottom ||
         (cb.up != ext + need && cb.up != ext + need + 1) ||
-        !replace(t.before.up, n, t.extra, work, length, ext, unsigned(cb.up - ext), iw, ih, ow, oh))
+        !replace(t.before.up, n, t.extra, work, length, ext, unsigned(cb.up - ext), iw, ih, ow, oh, policy))
         return "non-contiguous reservation";
     s.busy = true;
+    s.copied = t.copy;
+    copies += t.copy;
+    masked += t.masks;
+    skippedPrep += policy == StockWork::SkipBoth;
+    lastFlip = flip;
     lastTime = now;
     lastCut = g_mv_cuts;
     ++accepted;
-    if (accepted == 1 || accepted % 900 == 0)
+    if (quality.enabled && (accepted <= 3 || accepted % 900 == 0))
+    {
+        float bias;
+        memcpy(&bias, reinterpret_cast<const void *>(self + 0xac), sizeof(bias));
+        flog(logfile, "QSSR 2x: frame %u jitter %.4f %.4f to %.4f %.4f, flags %#x, mip %.3f, "
+                      "native %d, mask %d, history %d, retain TAA %d, skip prep %d\n",
+             flip, double(rawX), double(rawY), double(p.jx), double(p.jy), p.options, double(bias),
+             int(quality.direct), int(t.masks), int(t.copy), int(retain), int(policy == StockWork::SkipBoth));
+    }
+    if ((accepted == 1 || accepted % 900 == 0) && !retain)
         flog(logfile,
              "QSSR: native TAA resolve replaced %llu, %u dispatches, jitter %.3f %.3f, Z %.4f..%.1f, reset %u, extra "
              "%d\n",
@@ -686,7 +807,10 @@ static uint64_t apply(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e
         c = uintptr_t(fallback);
     }
     const uint64_t result = game(a, b, c, d, e, f);
-    const char *why = valid ? reconstruct(target, b, running) : "texture contract or command buffer unavailable";
+    const char *why = valid ? reconstruct(target, b, running) :
+                      target.extra ? "stock auxiliary view" : "texture contract or command buffer unavailable";
+    if (active && quality.enabled && target.extra)
+        ++auxiliary;
     if (!valid && active && target.cb && calls == 0)
         flog(logfile, "QSSR: independent layout check: %s\n", reconstruct(target, b, false));
     previous = valid && !why;
@@ -699,7 +823,7 @@ static uint64_t apply(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e
         if (stopped || misses >= 60)
             __atomic_store_n(&g_vr_q_status, VR_Q_TAA, __ATOMIC_RELEASE);
     }
-    if (active && (calls == 1 || calls % 900 == 0 || misses == 60 || (why && stopped)))
+    if (active && (calls == 1 || calls % 900 == 0 || misses == 60 || (why && stopped && misses == 1)))
     {
         const auto *out = target.uav;
         if (why)
@@ -707,7 +831,7 @@ static uint64_t apply(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e
                  target.cb != nullptr, out[0], out[1], out[2], out[3], out[4], out[5], target.srv[0], target.srv[1],
                  target.srv[2], target.srv[3]);
         flog(logfile, "QSSR: apply %llu, accepted %llu, %s, input formats %x/%x/%x, output %ux%u format %x, extra %d\n",
-             (unsigned long long)calls, (unsigned long long)accepted, why ? why : "native",
+             (unsigned long long)calls, (unsigned long long)accepted, why ? why : target.masks ? "native after masks" : "native",
              (g_mv_words[0][1] >> 20) & 511, (g_mv_words[1][1] >> 20) & 511, (g_mv_words[2][1] >> 20) & 511,
              ((out[1] >> 30) | ((out[2] & 0x3fff) << 2)) + 1, ((out[2] >> 14) & 0x3fff) + 1, (out[1] >> 20) & 511,
              int(target.extra));
