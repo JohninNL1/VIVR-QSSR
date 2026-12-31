@@ -81,51 +81,86 @@ failure. These counters do not identify the cause of the blackout.
 
 ## Prepare the QSSR module
 
-**Bring your own `libScePsmlMfsr2b.prx`.** Both QSSR profiles use this exact base PS5 module.
-The [v0.3.1-dev.4 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.4) contains no PRX. The helper uses your local file and never downloads the module.
-The original file and the installable copy have the same name. Identify yours by size and SHA-256.
+**Use your own trusted copy of `libScePsmlMfsr2b.prx`.** VIVR does not include
+or download Sony's module. DEV.5 accepts a plain ELF or either plaintext FSELF
+wrapper, including files with trailing padding. Encrypted, compressed, truncated
+and incompatible inputs are rejected. The helper checks the eight required
+exports and their addresses. This establishes interface compatibility only.
+It cannot authenticate the file or establish that a different implementation
+will render correctly. Do not install an unknown module.
 
-| File | Bytes | SHA-256 |
-| --- | ---: | --- |
-| Original plaintext PRX | 969,078 | `757ae2046fde3104548289a7908ec3b94a20eecff12a20fe2ea016bae84be75b` |
-| Ready for v0.3.0 | 930,266 | `76ee9f5eb882646183734cd4e3dacfbcbf16ba3f4d8c9465236d8b78fa7338bb` |
-| Longshot package, incompatible with VI | 930,266 | `1dbcd69a92d604a632d6f0cfa05f00b6e80ff928881efa025560ee02f704d06c` |
+**Match the source to the launcher.** The published
+[v0.3.1-dev.4 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.4)
+and earlier launchers still require the exact module supported by that build.
+The broader input support requires the DEV.5 helper and launcher. A working
+VI package from v0.3.0 through v0.3.1-dev.4 can stay installed.
 
-If you already have the verified **VI SDK package**, use it directly. If you have the Longshot package,
-start again from your original plaintext PRX. The helper will reject unknown files.
+### Prepare a copy on macOS or Linux
 
-### Build a loader-ready copy on macOS or Linux
-
-1. Use the same source revision as your launcher. Open a terminal in the project root.
-   The older alpha.1 helper creates a different module package.
-2. Install Python 3.9 or later. To prepare the original PRX, also install a C++20 compiler and zlib development
-   headers. On macOS, use Xcode Command Line Tools. On Debian or Ubuntu, use `python3`, `g++` and `zlib1g-dev`.
-   No PS5 SDK, game executable or Longshot checkout is required for this step.
-3. Set the path to your own module. The example assumes you saved it in Downloads.
+1. Open a terminal in the source checkout. Use Python 3.9 or later for inspection.
+   Packaging also needs a C++20 compiler and zlib development headers. Xcode
+   Command Line Tools supply these on macOS. On Debian or Ubuntu use `g++` and
+   `zlib1g-dev`. No PS5 SDK or game executable is required.
+2. Check the source file without writing a module. The example uses Downloads.
 
    ```bash
    module="$HOME/Downloads/libScePsmlMfsr2b.prx"
    python3 native/tools/prepare_qssr.py --check "$module"
    ```
 
-4. If the check reports **original, preparation required**, run the following command from the same directory.
+3. If all eight exports match, build the VI copy, even if the input was already
+   wrapped for another title. The check alone does not prepare an installable file.
 
    ```bash
    python3 native/tools/prepare_qssr.py "$module"
    ```
 
-   The [helper](../native/tools/prepare_qssr.py) compiles the bundled host packaging tool, adjusts the two
-   loader version fields in a temporary copy and wraps it in a plaintext FSELF. It checks the round trip
-   and final hash. The original stays unchanged. Set `CXX` to the compiler executable if `c++` is unavailable.
-   The helper prints the full output path and reuses an existing verified output.
+   The [helper](../native/tools/prepare_qssr.py) leaves the source untouched.
+   It writes `dist/qssr-vi/data/vivr/libScePsmlMfsr2b.prx` and prints the full path.
+   To keep a different existing output, add `--output-dir` with a separate directory.
+   An identical result can be reused. Set `CXX` to select another compiler.
+4. Close VI. Copy only the prepared output to `/data/vivr/libScePsmlMfsr2b.prx`
+   on the PS5. VIVR runs inside VI and uses its own data directory. Leave the
+   game installation alone. The console firmware and title restrictions still apply.
+5. Start VI with PS VR2 connected, wait for the world and open **VR settings**.
+   Confirm **QSSR active** and the expected resolutions. Check `/data/vivr/ps5-worker.txt`
+   for advancing `QSSR: GPU completed` counts. Initialization alone is insufficient.
 
-5. With the game closed, copy the **930,266-byte** file to **`/data/vivr/libScePsmlMfsr2b.prx`** on the PS5.
-   The helper puts it under `dist/qssr-vi/data/vivr/` in the extracted project. If you already had a verified
-   ready copy, use that file directly. The launcher reads this file from storage. Send only the ELF payloads to the ELF loader.
+### How compatibility is checked
 
-Check `/data/vivr/ps5-worker.txt` after launching with a QSSR profile. A missing or mismatched module
-leaves VI using TAA. `QSSR: ready` indicates initialization. Look for `native TAA resolve replaced`
-and `GPU completed` to confirm that frames reached the GPU.
+For plaintext FSELF files the helper uses the container's own segment table.
+It recovers the version record after any alignment zeros and ignores trailing
+padding. It accepts multiple library aliases for the same export only if their
+addresses agree. A missing or moved function stops preparation and names the error.
+
+The helper writes VI's SDK pair `0x10590001` and `0x07000038`, then repackages
+the result and checks every program header and its bytes after extraction.
+The standalone Longshot package returned `0x80020063` inside VI in the alpha.1
+test. It can now be used as input to the helper. Do not install it directly.
+
+At launch DEV.5 checks for the file and lets the system load it. Keep only the
+helper's verified output on the console. If loading fails, VIVR uses the game's
+TAA. The headset and VR settings show the error code when available. The worker
+log records the stage and reason. A missing file has no loader error code.
+If preparation fails, an older installed module is unaffected. Select **STOCK**
+to stop requesting QSSR.
+
+### DEV.5 offline compatibility results
+
+The local samples below passed all eight export checks and a program-by-program
+round trip. A second extraction with the native tool reproduced each normalized
+ELF. The firmware labels identify the input files only. The VIVR launcher still
+requires a base PS5 on firmware 13.60 and PPSA38500 version 01.002.001.
+
+| Input | VI output | Console evidence |
+| --- | --- | --- |
+| Original dump, padded dump, FW12 from 13.60, Longshot package, existing VI package | Identical VI package | This module ran with earlier VIVR builds |
+| FW12 and FW9–11 | Same output as each other | Offline only |
+| FW7–8 | Distinct output | Offline only |
+| FW4–6 | Distinct output | Offline only |
+
+These are four different outputs in the same container format. No module
+is distributed with VIVR. Keep a working VI copy before trying another revision.
 
 ## Switch profiles without reinstalling
 
@@ -171,7 +206,7 @@ Frame generation OFF bypasses temporal scatter and colour synthesis while retain
 BLEND 60 is the default. WARP 60 is an experimental comparison. See
 [the frame-generation analysis](frame-generation-comparison.md) for what each can and cannot fix.
 
-The launcher contains no copy of the QSSR module. The VIVR module checks size and hash before loading. A missing or
+The launcher contains no copy of the QSSR module. Prepare it on the host before use. A missing or
 incompatible file, loader refusal, insufficient memory or rejected dispatch leaves the selected cadence
 using VI's TAA. An unsupported command layout leaves the original dispatch in place. The profile row shows
 the selection. Check the worker log for actual use. Return to STOCK to stop requesting QSSR.

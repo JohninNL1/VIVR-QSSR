@@ -382,7 +382,10 @@ static bool vrp_status(const char *buf)
         static char active[64];
         if (status == VR_Q_ACTIVE)
             snprintf(active, sizeof(active), "QSSR active  %uP → %uP", g_vr_scene.ih, g_vr_scene.oh);
-        s = status == VR_Q_ACTIVE ? active :
+        const unsigned error = __atomic_load_n(&g_vr_q_error, __ATOMIC_RELAXED);
+        if (status == VR_Q_TAA && error)
+            snprintf(active, sizeof(active), "Game TAA (QSSR error 0x%08x)", error);
+        s = status == VR_Q_ACTIVE || (status == VR_Q_TAA && error) ? active :
             status == VR_Q_TAA ? "This launch: game TAA (QSSR unavailable)" : "This launch: waiting for QSSR";
     }
 #endif

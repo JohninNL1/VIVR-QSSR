@@ -6,7 +6,6 @@
 // vkQueueWaitIdle, independent submit or second reconstruction of the display copy.
 #include "qssr_spv.h"
 #include "qssr_packets.h"
-#include "hash.hpp"
 
 extern "C" int sceKernelLoadStartModule(const char *, size_t, const void *, uint32_t, const void *, int *);
 extern "C" int32_t sceKernelReleaseDirectMemory(int64_t, size_t);
@@ -128,37 +127,12 @@ static void checkInputs(uint64_t seq)
         blocks = usable = mismatch = duplicate = damaged = depth = motion = moving = geometry = invalid = 0;
     }
 }
-static bool verified()
+// The host helper validates the eight QSSR exports and packages them
+// for VI. No per-build file fingerprint is required in the render process.
+static const char *failure(const char *reason, int code)
 {
-    // Verified plaintext packages only. The VI variant uses the SDK pair
-    // observed in PPSA38500's process parameters on 13.60.
-    constexpr uint8_t vi[] = {0x76, 0xee, 0x9f, 0x5e, 0xb8, 0x82, 0x64, 0x61, 0x83, 0x73, 0x4c,
-                              0xd4, 0xe3, 0xda, 0xcf, 0xbc, 0xbf, 0x16, 0xba, 0x3f, 0x4d, 0x8c,
-                              0x94, 0x65, 0x23, 0x6d, 0x8b, 0x78, 0xfa, 0x73, 0x38, 0xbb};
-
-    const int fd = open(path, O_RDONLY);
-    if (fd < 0)
-        return false;
-    std::vector<uint8_t> bytes(930266);
-    size_t off = 0;
-    while (off < bytes.size())
-    {
-        const auto n = read(fd, bytes.data() + off, bytes.size() - off);
-        if (n <= 0)
-            break;
-        off += n;
-    }
-    uint8_t extra;
-    const bool exact = off == bytes.size() && read(fd, &extra, 1) == 0;
-    close(fd);
-    if (!exact)
-        return false;
-    const auto digest = ps5::crypto::sha256(bytes);
-    const bool title = !memcmp(digest.data(), vi, sizeof(vi));
-    if (!title)
-        return false;
-    flog(logfile, "QSSR: verified VI SDK module at %s\n", path);
-    return true;
+    __atomic_store_n(&g_vr_q_error, unsigned(code), __ATOMIC_RELAXED);
+    return reason;
 }
 
 static bool makePipeline(VkDevice dev, VkBuffer storage)
@@ -343,8 +317,9 @@ static const char *start(VmaAllocator allocator)
     workspace = planes + 64u * CMD_RING;
     if (pixels % 64 || planes % 256)
         return "unaligned plane size";
-    if (!verified())
-        return "missing or different QSSR module";
+    struct stat input{};
+    if (stat(path, &input) != 0 || !S_ISREG(input.st_mode))
+        return "QSSR module missing at " VIVR_DIR "libScePsmlMfsr2b.prx";
     QssrSwVersion sw{};
     sw.size = sizeof(sw);
     const int swrc = sceKernelGetSystemSwVersion(&sw);
@@ -356,10 +331,16 @@ static const char *start(VmaAllocator allocator)
     const int irc = handle < 0 ? -1 : sceKernelGetModuleInfo(handle, &info);
     flog(logfile, "QSSR: module handle %#x status %#x info %#x name %.64s segments %u text %#x\n", handle, status, irc,
          info.name, info.nseg, info.seg[0].size);
-    if (handle < 0 || status < 0 || irc || !info.nseg || !info.seg[0].addr || info.seg[0].size < 0x150)
-    {
-        return "load or module info failed";
-    }
+    if (handle < 0)
+        return failure("module load failed", handle);
+    if (status < 0)
+        return failure("module start failed", status);
+    if (irc)
+        return failure("module info failed", irc);
+    // Keep the loaded-image guard before calling any fixed entry point.
+    if (!info.nseg || !info.seg[0].addr || info.seg[0].size < 0x150 ||
+        strncmp(info.name, "libScePsmlMfsr2b.prx", sizeof(info.name)) != 0)
+        return "unexpected loaded QSSR module or text segment";
     const uintptr_t base = info.seg[0].addr;
     using Init = int32_t (*)();
     using ContextOp = int32_t (*)(void *, const void *, const void *, const void *);
@@ -376,7 +357,9 @@ static const char *start(VmaAllocator allocator)
         rc = requirements(req, args, nullptr, nullptr);
     flog(logfile, "QSSR: init/requirements %#x, context %llu bytes, alignment %llu\n", rc, (unsigned long long)req[0],
          (unsigned long long)req[1]);
-    if (rc || !vr_qssr_context_ok(g_vr_scene, req[0], req[1]))
+    if (rc)
+        return failure("module initialization or requirements failed", rc);
+    if (!vr_qssr_context_ok(g_vr_scene, req[0], req[1]))
         return "unsupported context";
     const uint64_t available = vr_log_free_dmem("before QSSR");
     const uint64_t need = VR_HMD2_RESERVE + req[0] + workspace + 65536 + CMD_RING * stride;
@@ -386,8 +369,9 @@ static const char *start(VmaAllocator allocator)
     if (available < need)
         return "keeping Hmd2 memory free";
     int64_t phys = -1;
-    if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), req[0], req[1], 12, &phys) || phys < 0)
-        return "context allocation";
+    rc = sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), req[0], req[1], 12, &phys);
+    if (rc || phys < 0)
+        return failure("context allocation", rc);
     alignas(64) uint64_t record[] = {uint64_t(phys), req[0]};
     args[2] = uintptr_t(record);
     args[3] = 1;
@@ -396,7 +380,7 @@ static const char *start(VmaAllocator allocator)
     {
         flog(logfile,"QSSR: createContext failed %#x\n",rc);
         sceKernelReleaseDirectMemory(phys, req[0]);
-        return "createContext";
+        return failure("createContext", rc);
     }
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = workspace + stride * CMD_RING + 0x10000;
@@ -721,7 +705,7 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
     {
         flog(logfile, "QSSR: dispatch rc %#x\n", rc);
         stopped = true;
-        return "dispatch failed";
+        return failure("dispatch failed", rc);
     }
     const unsigned count = unsigned((uintptr_t(c.up) - uintptr_t(cmd)) / 4);
     unsigned words, dispatches, cursor;

@@ -54,7 +54,13 @@ macOS or Linux, with Python 3.9+, a C++20 compiler and zlib installed, run
 python3 native/tools/prepare_qssr.py "$HOME/Downloads/libScePsmlMfsr2b.prx"
 ```
 
-The verified VI SDK output is `dist/qssr-vi/data/vivr/libScePsmlMfsr2b.prx`. The alpha.1 Longshot package is incompatible with VI. Keep both copies out of Git and
+The output is `dist/qssr-vi/data/vivr/libScePsmlMfsr2b.prx`. DEV.5 accepts trusted
+plain ELF and unencrypted, uncompressed FSELF inputs, including the alpha.1 package.
+Use `--check` for a read-only export check. Run without it to create the VI package.
+The helper normalizes the SDK pair and compares the program headers and segment
+contents after repackaging. To exercise the host tests against your own sample, set
+`VIVR_QSSR_TEST_PRX` to its path and run `python3 native/tools/tests/test_prepare_qssr.py`.
+Keep both the original and the prepared module out of Git and
 release assets. For changes to the conversion shader, regenerate the embedded SPIR-V with
 `bash native/m3b3/gen_qssr_spv_h.sh` before building the module.
 

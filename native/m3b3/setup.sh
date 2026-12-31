@@ -183,7 +183,7 @@ if [ "$qssr_have" != "$qssr_want" ]; then
   echo "FAIL: qssr_spv.h is stale (built from qssr.comp ${qssr_have:-unknown}, the tree has $qssr_want): run native/m3b3/gen_qssr_spv_h.sh" >&2
   exit 1
 fi
-cp "$M3/qssr.inc" "$M3/qssr_profile.h" "$M3/qssr_packets.h" "$M3/qssr_spv.h" "$NATIVE/tool/hash.hpp" /tmp/
+cp "$M3/qssr.inc" "$M3/qssr_profile.h" "$M3/qssr_packets.h" "$M3/qssr_spv.h" /tmp/
 # copyin_spv.h (copyin.inc's GPU frame copy-in, from copyin.comp)
 copyin_want=$(tr -d '\r' < "$M3/copyin.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
 copyin_have=$(sed -n 's/^#define COPYIN_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/copyin_spv.h")

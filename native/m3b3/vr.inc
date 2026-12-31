@@ -79,6 +79,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_TAN_DEFAULT 1.1f /* 95 degrees wide; not yet compared in real VR mode */
 #define VR_GAME_PATCHES_FILE VIVR_DIR "ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
 enum { VR_Q_PENDING, VR_Q_TAA, VR_Q_ACTIVE };
+static unsigned g_vr_q_error; // published before VR_Q_TAA, zero when no API error is available
 static int g_vr_q_status = VR_Q_PENDING; /* Only a retired slot with a finite sample counts as active. */
 // Only use the reconstruction-specific eye filter after GPU confirmation.
 static int g_vr_q_eye = -1;
@@ -5953,7 +5954,11 @@ static void vr_hdr_hint(void)
         t - s_since >= NS_TO_TSC(3000000000ull))
     {
         said_fallback = true;
-        vr_say_show("QSSR unavailable. Using game TAA.|See the VIVR worker log.", 5000000000ull);
+        const unsigned error = __atomic_load_n(&g_vr_q_error, __ATOMIC_RELAXED);
+        char message[96];
+        if (error)
+            snprintf(message, sizeof(message), "QSSR error 0x%08x. Using game TAA.|See the VIVR worker log.", error);
+        vr_say_show(error ? message : "QSSR unavailable. Using game TAA.|See the VIVR worker log.", 5000000000ull);
         return;
     }
     if (sw_on(VIVR_DIR "ps5-fg-hdr") || sw_on(VIVR_DIR "ps5-fg-sdr"))

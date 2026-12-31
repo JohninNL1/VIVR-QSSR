@@ -174,7 +174,7 @@ Check both ELF files against the checksums before sending them to your console.
 1. **Prepare QSSR.** Use the matching source archive and follow the
    [module preparation guide](docs/qssr.md#prepare-the-qssr-module). Copy your verified VI
    package to `/data/vivr/libScePsmlMfsr2b.prx` on the PS5. The release excludes this file.
-   The Longshot package has the same size but a different hash. Without the module you
+   A standalone Longshot package needs conversion for VI. Without the module you
    can use **STOCK** or **60 FPS** with the game's own upscaler.
 2. **Register VI.** Send `vr-enable.elf` to the ELF loader. It backs up the app database
    under `/data/vivr/ps5-vi-vr/` before marking VI as VR-capable. Check the notification.
@@ -188,7 +188,12 @@ Check both ELF files against the checksums before sending them to your console.
 
 Keep the compatible VI package from v0.3.0 or v0.3.1-dev.2. If you have the older
 alpha.1 or Longshot module, [prepare the VI package](docs/qssr.md#prepare-the-qssr-module)
-from your original file. Existing settings survive updates. Replace the old launcher
+before using it. The DEV.5 development helper accepts compatible ELF and plaintext FSELF
+inputs, checks all eight exports and creates a separate VI copy. Use trusted sources only.
+The linked DEV.4 release still requires its original supported package.
+[See which inputs were checked offline](docs/qssr.md#dev5-offline-compatibility-results).
+
+Existing settings survive updates. Replace the old launcher
 in your autoload list or send the new one with VI closed. To match the tested
 setup, use **40** game fps, **BLEND 60**, **720P** input, **1440P** target and
 **ENHANCED** reconstruction. See [Choose a frame rate](#base-ps5-frame-rates).
@@ -203,7 +208,8 @@ leave that launch without VR. Never replace a payload during gameplay.
 - **In the headset**, hold the touchpad for 0.6 seconds. Open **VR settings** and
   check the first row. **Waiting for QSSR** means no GPU result has been confirmed yet.
   **QSSR active** includes the actual input and target. **Game TAA** means VI is using
-  its own upscaler. Verify the module hash and relaunch with the correct package.
+  its own upscaler. Check the worker log and prepare the module with the matching helper.
+  DEV.5 also shows the loader error code in the headset when available.
 - **On the console**, `/data/vivr/ps5-fg-loader.txt` should show `launch: VR`.
   Look for increasing `QSSR: GPU completed` counts in `/data/vivr/ps5-worker.txt`.
   With ps5debug running, allow another 25 seconds after the world loads.
