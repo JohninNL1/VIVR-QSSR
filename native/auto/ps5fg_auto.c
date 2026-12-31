@@ -12,7 +12,7 @@
  *   3. while the game runs: when the payload reports the module loaded, GUARD is created; when the module's run log
  *      (/data/vivr/ps5-lsfg-run.txt, rewritten by both the 120 and the 30 -> 60 module) shows HEALTHY_GEN generated
  *      frames, GUARD is removed again;
- *   4. when the game closes, the next cycle starts.
+ *   4. when the game closes, leave time for display teardown before the next cycle.
  * One launcher at a time (AUTO_LOCK); one armed payload at a time (the payload's own lock, ps5fg.c ARMED_LOCK). */
 #include <errno.h>
 #include <fcntl.h>
@@ -75,6 +75,7 @@ typedef struct {
     char unknown2[0x3c];
 } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
+uint32_t sceLncUtilGetAppIdOfRunningBigApp(void);
 
 /* on-screen notification (ps5-payload-sdk samples/hello_world, as native/m2r/fwprobe.c) */
 typedef struct notify_request {
@@ -345,6 +346,31 @@ static void nap(unsigned s) {
     check_stop();
 }
 
+/* Base PS5 13.60, 2026-12-31: the last failed exit reached the next loader's
+ * EXEC only two seconds after game exit. Keep the loader and its room backup
+ * out of the 10-25 s teardown window. This is a precaution, not a diagnosis.
+ * Sleep in short steps so a replacement launcher can still request a stop. */
+static void wait_after_close(unsigned cycle) {
+    const unsigned delay = 30;
+    logf_("cycle %u: waiting %u s after game exit before rearming\n", cycle, delay);
+    for (unsigned left = delay; left;) {
+        if (sleep(1) == 0)
+            --left;
+        check_stop();
+    }
+    int busy = 0;
+    for (;;) {
+        const uint32_t app = sceLncUtilGetAppIdOfRunningBigApp();
+        if (!app || app == UINT32_MAX)
+            break;
+        if (!busy)
+            logf_("cycle %u: another title is running, waiting to rearm\n", cycle);
+        busy = 1;
+        nap(2);
+    }
+    logf_("cycle %u: post-exit wait complete, display idle\n", cycle);
+}
+
 #include "../one/sensors.inc" /* the stats overlay's readings (shared with the one payload, ps5fg.c) */
 #include "wheel_usb.inc" /* a Logitech wheel's centring spring over USB through usbfs, as OmniPad-PS5 talks to USB pads */
 
@@ -398,12 +424,12 @@ int main(void) {
         notify("VIVR is an unofficial fan mod, not affiliated with Rockstar Games, Take-Two or Sony.\n"
                "Use at your own risk: the authors are not responsible for your console, saves or account.");
     for (unsigned cycle = 1;; cycle++) {
-        if (find_game() > 0) {
+        while (find_game() > 0) {
             logf_("cycle %u: the game is running - waiting for it to close (frame generation arms with the game closed)\n",
                   cycle);
             while (find_game() > 0)
                 nap(2);
-            nap(2);
+            wait_after_close(cycle);
         }
         if (exists(GUARD)) {
             (void)unlink(GUARD);
@@ -416,6 +442,7 @@ int main(void) {
                 nap(2);
             while (find_game() == pid)
                 nap(2);
+            wait_after_close(cycle);
             continue;
         }
         (void)unlink(RUN_LOG); /* this session's counters only */
@@ -505,7 +532,7 @@ int main(void) {
               : loaded ? "loaded but never ran properly - the next launch runs without it"
                        : "not loaded - its loader report stays as " LOADER_PREV " after the next arming",
               reason[0] ? "; the loader: " : "", reason);
-        nap(2);
+        wait_after_close(cycle);
     }
     return 0;
 }

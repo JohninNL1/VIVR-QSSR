@@ -156,6 +156,12 @@ changing anything. To stay on the TV with the headset on, set **VR headset** OFF
 on the TV. Give the console at least 20 seconds after closing the game before replacing a resident
 launcher. Never replace a payload during gameplay.
 
+The development launcher waits 30 seconds after VI exits before arming again.
+If another title is running then, it waits until the display is free. Before a quick
+relaunch, check for a new `frame generation armed` line in `/data/vivr/ps5-fg-auto.txt`.
+A launch during that wait can miss frame generation and VR. The first launch after
+sending the launcher has no extra delay.
+
 **Verify the launch.** Look for `launch: VR` in `/data/vivr/ps5-fg-loader.txt` and advancing
 `QSSR: GPU completed` entries in `/data/vivr/ps5-worker.txt`. A QSSR menu selection alone
 does not confirm reconstruction. If ps5debug is running, allow another 25 seconds after the world loads.

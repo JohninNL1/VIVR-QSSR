@@ -365,3 +365,29 @@ visible for at least six seconds before measuring. Enable `/data/vivr/ps5-fg-vr-
 If the worker reports a layout mismatch, retain its input formats, target size, packet sequence and grid
 counts. The existing command capture can record an unmodified apply for comparison. Keep it off during
 measurements because QSSR deliberately yields while that capture is armed.
+
+## Exit timing follow-up on 31 December 2026
+
+The original resident waited only two seconds after VI disappeared, independent
+of the host's 25-second wait before checking connectivity. The failed Control
+trace reached the next loader process start but did not show its first startup
+message. The close event and the nonzero unregister result also occurred on
+successful exits. No kernel panic was captured.
+
+The development launcher leaves the same DEV.3 game payload untouched and waits
+30 seconds before checking for another foreground title and rearming. Three
+successive Control sessions stayed reachable through the 55-second observation
+window. The new loader entered its normal waiting state each time. The third
+exit reproduced the A53MM slow command warning during process suspension
+and still recovered. That warning predates the new loader and does not by
+itself predict a disconnect. The delay is a mitigation under test. These
+runs do not establish which component caused the earlier disconnects.
+
+The first run included headset mount changes and menu activity. The two
+subsequent runs logged unmounted status, successful VR initialization,
+1920 × 2160 images per eye and first-person camera mode 2 before measurement.
+They both recorded 39.98 game fps. The last run captured a first-person
+waterfront view from the TV source after measurement. Without eye tracking,
+the foveation centre falls back to the middle. These measurements verify
+rendering and submissions only. They cannot verify lit panels, worn-headset
+performance, perceived stereo or comfort.
