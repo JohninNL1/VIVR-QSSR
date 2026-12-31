@@ -15,43 +15,66 @@ PS5 Pro and other firmware or game versions are unsupported.
 
 ## Start here
 
-The default VR profile is **QSSR 40→60**. VI aims for 40 game frames per second at 1280 × 720.
-QSSR reconstructs a 2560 × 1440 scene. BLEND 60 uses motion and depth to target 60 new
-stereo pairs per second. PS VR2 handles the intervening panel refreshes. Leave forced 120 Hz
-TV output and external FPS and resolution patches off.
+**Start with QSSR 40→60 and BLEND 60.** VI targets 40 game frames per second at
+1280 × 720. QSSR reconstructs a 2560 × 1440 scene. VIVR uses motion and depth
+to generate intermediate views and build a left and right image for each moment.
+VIVR targets 60 stereo pairs per second on the headset's 120 Hz display.
 
-| What you want | Game FPS | Frame generation |
-| --- | ---: | --- |
-| Default 40→60 | 40 | BLEND 60 |
-| Fewer interpolation trails, 40→40 | 40 | OFF |
-| More game-frame time, 30→60 | 30 | BLEND 60 |
-| No interpolation at 30 fps | 30 | OFF |
+1. **First install?** Follow [Install](#install). You need your own compatible QSSR module.
+   [Upgrading from DEV.2?](#upgrade) Keep the verified VI module and your VR registration.
+2. **Before launching VI**, power on PS VR2 and connect it by USB. Leave external FPS
+   and resolution patches and forced 120 Hz TV output off.
+3. **Once the game world loads**, hold the touchpad for **0.6 seconds** to open the
+   headset menu. Face forward and hold **Options for 0.6 seconds** to recenter.
+   On foot, **R3 + D-pad right** toggles first and third person.
+4. **Check the first row of VR settings.** Look for **QSSR active 720P → 1440P**.
+   If it says **game TAA**, follow [Check your setup](#check-your-setup).
 
-**New in DEV.4.** Use **VR picture → TV picture → OFF** to skip the TV copy during stereo play.
-The TV stays black while the headset menu remains available. ON is the default.
+[Choose a profile](#base-ps5-frame-rates) · [Adjust the picture](#qssr-picture) · [Blank the TV](#tv-picture-during-vr) · [Read the counters](#how-to-read-40-real-and-60-pairs)
 
-At 720p → 1440p, **Graphics → QSSR settings → QSSR picture**
-offers ENHANCED and CONTROL. ENHANCED uses Balanced texture detail, scene exposure measurement,
-reversed depth, matched jitter, 15% scene sharpening and 50% eye sharpening. CONTROL restores
-the earlier reconstruction settings. Relaunch VI after changing these rows.
-This release fixes the automatic exposure fallback to TAA in v0.3.1-dev.2. See [the comparison guide](docs/qssr.md#720p--1440p-picture-controls).
+## Current status
 
-**Experimental.** [4K TEST](docs/qssr.md#experimental-720p--4k) adds 720p → 2160p under
-**Graphics → QSSR settings → QSSR target**. It applies on relaunch. The v0.3.0 release
-does not include this option. The default stays at 1440p.
+| Feature | What works in v0.3.1-dev.4 |
+| --- | --- |
+| QSSR reconstruction | Fixed the automatic exposure fallback to TAA seen in DEV.2. Both Enhanced console sessions accepted 4,500 of 4,500 calls at the last periodic report, with GPU completions continuing afterward. |
+| Stereo and tracking | Tested 1920 × 2160 per eye on PS VR2. The headset can initialize while powered on and unworn. Without a valid gaze sample, the sharpest area stays centered. |
+| Frame generation | BLEND 60 reached the target in some scenes. In busier moments the headset reused the last pair. See [the measured cadence](#how-to-read-40-real-and-60-pairs). |
+| TV picture | Switch it off live to skip copying the 4K frame to the TV. Presentation work fell from 5.38 to 0.057 ms per real frame. Game FPS varied with the scene. |
+| Experimental options | NATIVE inputs save 14.06 MiB but showed more gaps in sampled flip IDs. DIRECT stereo, WARP 60 and [4K TEST](docs/qssr.md#experimental-720p--4k) need more testing. |
 
-**Bring your own `libScePsmlMfsr2b.prx`.** The release includes two ELF payloads and checksums.
-The QSSR module is separate. If the check fails, the game uses its own upscaler.
-Upgrading from alpha.1 requires the [VI-compatible module](docs/qssr.md#prepare-the-qssr-module).
+### How to read 40 REAL and 60 PAIRS
 
-Hold the **touchpad for 0.6 seconds** and open **Graphics → QSSR settings**. Close and relaunch
-the game to apply changes. To recenter, face forward and **hold Options for 0.6 seconds**.
+**BLEND 60 can supply 60 new stereo pairs per second.** Open the headset menu
+and give the counters a second to update. A pair is one left-eye image and one
+right-eye image for the same moment.
 
-**What we measured.** The v0.3.0-dev.7 test on a base PS5 averaged **39.21 game fps** at 720p → 1440p
-with generation **OFF**. The player reported more comfort and less ghosting at night in the headset.
-With BLEND 60, [DEV.4 testing](docs/qssr.md#dev4-tv-picture-and-presentation-cost) measured
-37.81 game fps with TV picture ON and 38.30 with it OFF. Skipping the copy cut presentation
-work, but the game rate varied with the scene. Sustained 60-pair delivery remains unverified.
+| Reading | Meaning |
+| --- | --- |
+| **40 REAL** | VI supplies about 40 real game frames per second. |
+| **60 PAIRS** | The VR thread takes about 60 new pairs per second from the queue, including interpolated views. A held pair does not increase this counter. |
+| **120 Hz** | The headset refreshes its panels 120 times per second. Reprojection accounts for later head movement between submissions. |
+
+At 40 fps, two game intervals span 50 ms. BLEND schedules views at about 16.7, 33.3
+and 50 ms. The first two are interpolated and the third uses a real game frame.
+That gives three evenly spaced pairs in 50 ms. **PAIRS already includes the real
+views.** Adding REAL and PAIRS would double-count them.
+
+**What the base PS5 recorded.** Across eight 20-second windows at 720p → 1440p
+with ENHANCED, HDR and BLEND 60, the VR thread took **9,107 new pairs in
+9,559 recorded slots (95.3%)**.
+It reused the last pair in the other 452 slots. One window had 1,164 new pairs
+and zero holds. Another had 1,065 new pairs and 161 holds. On a 60-slot clock,
+the pooled ratio is equivalent to **about 57.2 new pairs per second**.
+
+The counter advances before submission. A new pair can look identical to the last
+one in a still scene. The count cannot confirm which frames reached the panels or
+how smooth they felt. The tests covered rendering and submission with a powered
+headset. Worn-headset image quality and comfort still need a matched comparison.
+
+With the TV picture on, VI averaged **37.81 game fps**. With it off, VI averaged
+**38.30 game fps**. The last window was slowest in both test orders. Turning off
+the TV picture saved copying work without a consistent FPS gain.
+[Hardware results and limitations](docs/qssr.md#dev4-tv-picture-and-presentation-cost)
 
 > **Exit stability is unresolved.** The console became unreachable after an automated VI close
 > in an earlier CONTROL test. The launcher now waits 30 seconds before rearming. The console
@@ -63,12 +86,15 @@ work, but the game rate varied with the scene. Sustained 60-pair delivery remain
 
 ## Contents
 
+- [Start here](#start-here)
+- [Current status](#current-status)
+- [How to read 40 REAL and 60 PAIRS](#how-to-read-40-real-and-60-pairs)
 - [What it is](#what-it-is)
 - [Disclaimer](#disclaimer)
 - [Requirements](#requirements)
-- [Install](#install)
+- [Install](#install) · [Upgrade](#upgrade) · [Check your setup](#check-your-setup)
 - [Controls](#controls)
-- [Customization](#customization)
+- [Customization](#customization) · [Frame rates](#base-ps5-frame-rates) · [QSSR picture](#qssr-picture) · [TV picture](#tv-picture-during-vr)
 - [Tips for the best picture](#tips-for-the-best-picture)
 - [FAQ](#faq)
 - [Troubleshooting](#troubleshooting)
@@ -127,7 +153,7 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Requirements
 
-- **A base PS5 on firmware 13.60.** The launcher and loader reject other firmware and PS5 Pro.
+- **A base PS5 or PS5 Slim on firmware 13.60.** The launcher and loader reject other firmware and PS5 Pro.
 - **A jailbreak with kstuff**, and an ELF loader (elfldr on port 9021, or a payload manager).
 - **The game, version 01.002.001** (PPSA38500), with its own eboot.
 - **A PS VR2**, connected by USB and set up, for VR.
@@ -135,40 +161,55 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Install
 
-Download [the v0.3.1-dev.4 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.4).
-Use the matching source archive for the module preparation helper. Verify the ELF downloads
-against `SHA256SUMS`. With the game closed, [prepare your own QSSR module](docs/qssr.md#prepare-the-qssr-module)
-and copy the verified **930,266-byte** VI package to `/data/vivr/libScePsmlMfsr2b.prx`.
-The Longshot package has the same size and a different hash. STOCK and plain 60 FPS also
-work without a QSSR module.
+With VI closed, download the files below from the
+[v0.3.1-dev.4 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.4).
+Check both ELF files against the checksums before sending them to your console.
 
-1. **Mark the game as a PS VR2 app (once).** With the game closed, send `vr-enable.elf` to your ELF loader. It sets
-   the "PS VR2 supported" bit in the system's app database, backing the database up first to `/data/vivr/ps5-vi-vr/`.
-   A notification says whether it worked. A system database refresh can undo the bit (it was lost once after a
-   kstuff reinstall): a launch with the headset then stays on the TV with a notification, *no VR this time*; send
-   `vr-enable.elf` again.
-2. **Send `ps5-vi-vr-auto.elf`** once per console boot, or put it in your payload manager's autoload. It stays
-   resident and arms every game launch. Wait for the notification. A clean VR install selects
-   **40→60 BLEND**. Existing saved profile and generation settings take priority. To set the default
-   on an older install, select QSSR, Game FPS 40, BLEND 60, AUTO render and 1440P target.
-3. **Start the game with the headset on.** VR and head tracking are on by default. The headset switches to the game
-   when you reach the game world; a few seconds later the menu opens by itself in the headset on the disclaimer
-   (first launch only): accept it with Cross. Hold the touchpad for 0.6 s to open the menu again.
+| File | When to use it |
+| --- | --- |
+| [vr-enable.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.4/vr-enable.elf) | Once to register VI for PS VR2, or again if a database refresh removes registration. |
+| [ps5-vi-vr-auto.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.4/ps5-vi-vr-auto.elf) | Once per console boot, manually or through your payload manager’s autoload. |
+| [SHA256SUMS](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.4/SHA256SUMS) | Check the two downloads on your computer. |
 
-The game still launches flat whenever the PS VR2 is off or unplugged at launch, so you can play on the TV without
-changing anything. To stay on the TV with the headset on, set **VR headset** OFF, the first row of the menu's main page
-on the TV. Give the console at least 20 seconds after closing the game before replacing a resident
-launcher. Never replace a payload during gameplay.
+1. **Prepare QSSR.** Use the matching source archive and follow the
+   [module preparation guide](docs/qssr.md#prepare-the-qssr-module). Copy your verified VI
+   package to `/data/vivr/libScePsmlMfsr2b.prx` on the PS5. The release excludes this file.
+   The Longshot package has the same size but a different hash. Without the module you
+   can use **STOCK** or **60 FPS** with the game's own upscaler.
+2. **Register VI.** Send `vr-enable.elf` to the ELF loader. It backs up the app database
+   under `/data/vivr/ps5-vi-vr/` before marking VI as VR-capable. Check the notification.
+3. **Start the resident launcher.** Send `ps5-vi-vr-auto.elf` to the ELF loader.
+   Wait for **VIVR is running**. Leave it running while you play.
+4. **Launch VI with PS VR2 powered on and connected.** Wait for the game world.
+   On first use, press **✕** on **I understand - continue** in the headset.
+   The game may start in third person before switching to first person on foot.
 
-The v0.3.1-dev.4 launcher waits 30 seconds after VI exits before arming again.
-If another title is running then, it waits until the display is free. Before a quick
-relaunch, check for a new `frame generation armed` line in `/data/vivr/ps5-fg-auto.txt`.
-A launch during that wait can miss frame generation and VR. The first launch after
-sending the launcher has no extra delay.
+### Upgrade
 
-**Verify the launch.** Look for `launch: VR` in `/data/vivr/ps5-fg-loader.txt` and advancing
-`QSSR: GPU completed` entries in `/data/vivr/ps5-worker.txt`. A QSSR menu selection alone
-does not confirm reconstruction. If ps5debug is running, allow another 25 seconds after the world loads.
+Keep the compatible VI package from v0.3.0 or v0.3.1-dev.2. If you have the older
+alpha.1 or Longshot module, [prepare the VI package](docs/qssr.md#prepare-the-qssr-module)
+from your original file. Existing settings survive updates. Replace the old launcher
+in your autoload list or send the new one with VI closed. To match the tested
+setup, use **40** game fps, **BLEND 60**, **720P** input, **1440P** target and
+**ENHANCED** reconstruction. See [Choose a frame rate](#base-ps5-frame-rates).
+
+**After closing VI**, allow at least 30 seconds before relaunching or replacing the launcher.
+The resident waits for display teardown and for other titles to close. Check for a fresh
+`frame generation armed` line in `/data/vivr/ps5-fg-auto.txt`. Starting too early can
+leave that launch without VR. Never replace a payload during gameplay.
+
+### Check your setup
+
+- **In the headset**, hold the touchpad for 0.6 seconds. Open **VR settings** and
+  check the first row. **Waiting for QSSR** means no GPU result has been confirmed yet.
+  **QSSR active** includes the actual input and target. **Game TAA** means VI is using
+  its own upscaler. Verify the module hash and relaunch with the correct package.
+- **On the console**, `/data/vivr/ps5-fg-loader.txt` should show `launch: VR`.
+  Look for increasing `QSSR: GPU completed` counts in `/data/vivr/ps5-worker.txt`.
+  With ps5debug running, allow another 25 seconds after the world loads.
+- **On the TV**, the normal game image can appear even when stereo is active.
+  Only the headset receives the generated stereo pairs. If you start with PS VR2
+  off or disconnected, the game launches flat. Turn it on and relaunch for VR graphics.
 
 ## Controls
 
@@ -290,16 +331,45 @@ launch) and Peripherals.
 
 ### Base PS5 frame rates
 
-| Game FPS | Frame generation | Target new pairs per second |
-| --- | --- | --- |
-| 30 | OFF | 30 |
-| 40 | OFF | 40 |
-| 30 | BLEND 60 or WARP 60 | 60 |
-| 40 | BLEND 60 or WARP 60 | 60 |
+In the headset, open **Graphics → VR profile** and select **QSSR 40→60**.
+Open **Graphics → QSSR settings** to adjust the rows below. From a flat TV launch,
+go through **Game patches → VR settings → VR graphics**. Close the menu to save.
+An asterisk means you must close and relaunch VI for the change to take effect.
 
-To check ghosting, leave the render and target sizes fixed and start with OFF. Compare the same
-movement with BLEND 60. WARP 60 is an experiment for double edges and can introduce visible jumps.
-Read [the evidence and limitations](docs/frame-generation-comparison.md).
+| Goal | Game FPS | Frame generation | Target new pairs/s |
+| --- | ---: | --- | ---: |
+| Start with the default | 40 | BLEND 60 | 60 |
+| Check whether interpolation causes trails | 40 | OFF | 40 |
+| Give the game more time per real frame | 30 | BLEND 60 | 60 |
+| Use real frames only at 30 fps | 30 | OFF | 30 |
+
+**For a fair comparison**, set **Render resolution → 720P** and **QSSR target → 1440P**
+before changing the rate. AUTO uses 720p at 40 fps but 1116p at 30 fps with this target.
+Try the same camera movement in the same scene. OFF keeps stereo and head tracking.
+With generation off, the headset deliberately reuses pairs between real frames.
+**WARP 60** is an experimental alternative for double edges and can introduce jumps.
+[How the generation modes compare](docs/frame-generation-comparison.md)
+
+### QSSR picture
+
+**Graphics → QSSR settings → QSSR picture** appears at **720P → 1440P**.
+Start with **Reconstruction → ENHANCED**. Select **CONTROL** to compare the
+earlier QSSR path at the same resolution and frame rate. CONTROL ignores the other
+picture rows and preserves their saved values. Relaunch VI after changes.
+
+| Setting | Starting value | What to try |
+| --- | --- | --- |
+| Texture detail | BALANCED | Try STOCK if foliage sparkles or AUTO for finer textures. |
+| QSSR exposure | AUTO | Try FIXED to compare changes between dark and bright scenes. |
+| Scene sharpness / Eye sharpness | 15% / 50% | Reduce one at a time if edges look harsh. These values are starting points. |
+| Jitter | MATCH | Matches the game's projection. ORIGINAL restores the previous sample direction. |
+| Scene inputs | REVERSED | Preserves depth precision. NATIVE skips staging and saves memory, but needs more pacing tests. |
+| Map history | ON | Refreshes the background when the game provides a matching surface. |
+
+**QSSR target** changes the reconstructed scene before effects and HUD. **Stereo path**
+changes how generated views are prepared for each eye. Leave both at **1440P** to start.
+The optional **4K TEST** target keeps 720p input and does not increase eye resolution.
+[Picture settings and experiments](docs/qssr.md#720p--1440p-picture-controls)
 
 ### Peripheral settings
 
@@ -316,9 +386,9 @@ Switches with no menu row: `ps5-fg-wheel-range` (degrees lock to lock, default `
 
 ### More settings
 
-A few options have no menu row: comfort third person for scripted moments and 6DoF movement (both on by default;
-`ps5-fg-vr-comfort-3p-off` and `ps5-fg-vr-6dof-off` turn them off), and the headset's 120 Hz mode (`ps5-fg-vr-hz`). Every settings file, the VR patches applied at a
-VR launch and the full graphics table per console and preset are in [docs/SETTINGS.md](docs/SETTINGS.md).
+Comfort third person for scripted moments and 6DoF movement are enabled by default.
+See [the settings reference](docs/SETTINGS.md) for their file switches and the
+patches applied at launch. QSSR profiles select 120 Hz automatically.
 
 ### Your own XML patches
 
@@ -361,7 +431,7 @@ These are the game's settings (its pause menu), not VIVR's menu:
 
 ## FAQ
 
-The full technical breakdown, with the timings: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
+See [QSSR timing and profiles](docs/qssr.md#choose-the-rate-and-resolution) and [the underlying VR design](docs/HOW-IT-WORKS.md).
 
 ### Is it real stereo 3D?
 
@@ -391,12 +461,12 @@ ROTATE turns the generated frames exactly, which reduces the smear.
 ### Does frame generation add input lag?
 
 Interpolation uses two game frames, so it can add latency to controller actions. Hmd2 still
-corrects head rotation at display time. Latency has not been measured on DEV.7.
+corrects head rotation at display time. End-to-end input latency has not been measured for this release.
 
 ### Which game rate should I use?
 
 30 fps gives the game and stereo work 33.3 ms per frame. At 40 fps they have 25 ms.
-Check the PAIRS counter and missed flips before judging how smooth a mode is.
+Check [REAL and PAIRS](#how-to-read-40-real-and-60-pairs) in the headset menu. If PAIRS falls in busy areas, compare 30 fps with BLEND 60 at the same 720p input.
 
 ## Troubleshooting
 
@@ -451,8 +521,8 @@ target sizes and the selected generation mode in a report. Review logs before sh
 | File | Contents |
 |---|---|
 | `ps5-fg-loader.txt` | the launch: VR or flat and why, game checks, the patches applied. After the game closes, the launcher arms again and this report moves to **`ps5-fg-loader-prev.txt`**: send both |
-| `ps5-vr.txt` | the VR output: headset start, tracking, timings (`ps5-vr-prev.txt`: the launch before) |
-| `ps5-worker.txt` | the frame generator, vehicle spawns, Fly like Superman |
+| `ps5-vr.txt` | Headset startup, tracking and timing. With timing enabled, check `dequeued`, `planned holds` and `holds`. The previous launch is in `ps5-vr-prev.txt`. |
+| `ps5-worker.txt` | QSSR initialization, GPU completion counts, frame generation, vehicle spawns and flight. |
 | `ps5-fg-events.txt` | frame pacing anomalies (`ps5-fg-events-prev.txt`: the launch before) |
 | `ps5-fg-auto.txt` | the auto launcher |
 | `ps5-hotas.txt`, `ps5-wheel.txt`, `ps5-wheel-usb.txt` | the flight stick, the wheel, the wheel's spring and rumble |
