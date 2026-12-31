@@ -1,0 +1,85 @@
+#version 450
+// Offline prototype. One workgroup per 8x8 render tile. Coordinates in
+// field.xy point from B to A in render pixels. Neither eye has been drawn.
+// Retain the game's depth and validity for both eyes. Production would
+// also need the head transforms, both HUD masks and a measured budget.
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x=8, local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D frameA;
+layout(set=0,binding=1) uniform sampler2D frameB;
+layout(set=0,binding=2,rgba16f) uniform readonly image2D field;
+layout(set=0,binding=3,rgba16f) uniform writeonly image2D result;
+layout(set=0,binding=4,std430) buffer Counters { uint searched, changed; } count;
+layout(push_constant) uniform Params {
+    uint w, h, packedHDR, reset;
+    float t, tolerance, margin, depthRatio;
+} pc;
+shared float cost[64];
+shared vec2 best;
+shared uint search;
+
+float luma(sampler2D img, vec2 q)
+{
+    ivec2 dim = textureSize(img,0);
+    vec4 c = texelFetch(img, clamp(ivec2(q), ivec2(0), dim-1), 0);
+    if (pc.packedHDR != 0u) {
+        uint p = packUnorm4x8(c);
+        c.rgb = vec3(p&1023u, (p>>10u)&1023u, (p>>20u)&1023u)/1023.;
+    }
+    return dot(c.rgb,vec3(.2126,.7152,.0722));
+}
+float error_at(vec2 center, vec2 v, vec2 scale)
+{
+    float sum=0.;
+    for(int y=-3;y<=3;y+=2) for(int x=-3;x<=3;x+=2) {
+        vec2 q=center+vec2(x,y);
+        sum+=abs(luma(frameA,(q+pc.t*v)*scale)-luma(frameB,(q-(1.-pc.t)*v)*scale));
+    }
+    return sum*(1./16.);
+}
+void main()
+{
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dim=ivec2(pc.w,pc.h);
+    uint k=gl_LocalInvocationIndex;
+    ivec2 origin=ivec2(gl_WorkGroupID.xy)*8;
+    vec2 center=vec2(origin+4);
+    vec2 scale=vec2(textureSize(frameB,0))/vec2(dim);
+    vec4 ref=imageLoad(field,min(origin+4,dim-1));
+    if(k==0u) {
+        best=ref.xy;
+        // An ambiguous UV, missing depth or silhouette is a poor place
+        // to infer a common translation for the tile.
+        vec2 pad=abs(ref.xy)+vec2(12.);
+        bool ok=pc.reset==0u && ref.w>.5 && ref.z>0. &&
+            all(greaterThan(center,pad)) && all(lessThan(center,vec2(dim)-pad));
+        for(int i=0;i<4;i++) {
+            vec4 r=imageLoad(field,min(origin+ivec2(i&1,i>>1)*7,dim-1));
+            ok=ok && r.w>.5 && abs(r.z-ref.z)<pc.depthRatio*ref.z && length(r.xy-ref.xy)<1.;
+        }
+        search=uint(ok && error_at(center,ref.xy,scale)>pc.tolerance);
+        if(search!=0u)atomicAdd(count.searched,1u);
+    }
+    barrier();
+    if(search!=0u) {
+        // Candidates span -8 to +6 render pixels in two-pixel steps plus
+        // zero motion. A tie favours the original vector.
+        vec2 delta=2.*(vec2(gl_LocalInvocationID.xy)-vec2(4));
+        vec2 v=k==0u?vec2(0.):ref.xy+delta;
+        cost[k]=error_at(center,v,scale);
+        barrier();
+        if(k==0u) {
+            uint pick=36u;
+            for(uint j=0u;j<64u;j++) if(cost[j]<cost[pick]) pick=j;
+            if(cost[pick]+pc.margin<cost[36] && cost[pick]<pc.tolerance*.5) {
+                best=pick==0u?vec2(0.):ref.xy+2.*(vec2(pick&7u,pick>>3u)-vec2(4));
+                atomicAdd(count.changed,1u);
+            }
+        }
+        barrier();
+    }
+    if(any(greaterThanEqual(p,dim))) return;
+    vec4 f=imageLoad(field,p);
+    if(f.w>.5 && abs(f.z-ref.z)<pc.depthRatio*ref.z && length(f.xy-ref.xy)<1.) f.xy+=best-ref.xy;
+    imageStore(result,p,f);
+}
