@@ -9,7 +9,7 @@ eye images and an in-headset menu. This fork of [VIVR](https://github.com/thenay
 targets **base PS5 and PS5 Slim on firmware 13.60** with **PPSA38500 version 01.002.001**.
 PS5 Pro and other firmware or game versions are unsupported.
 
-**[Download v0.3.1-dev.2 (prerelease)](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.2)**
+**[Earlier prerelease v0.3.1-dev.2](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.2)**
  · [Install](#install) · [Prepare your QSSR module](docs/qssr.md#prepare-the-qssr-module)
  · [Settings](docs/SETTINGS.md) · [Hardware results](docs/dev7-inputs.md)
 
@@ -30,8 +30,9 @@ TV output and external FPS and resolution patches off.
 **Development build only.** At 720p → 1440p, **Graphics → QSSR settings → QSSR picture**
 offers ENHANCED and CONTROL. ENHANCED uses Balanced texture detail, scene exposure measurement,
 reversed depth, matched jitter, 15% scene sharpening and 50% eye sharpening. CONTROL restores
-the earlier reconstruction settings. Relaunch VI after changing these rows. The new path has
-no PS5 performance or image quality result yet. See [the comparison guide](docs/qssr.md#720p--1440p-picture-controls).
+the earlier reconstruction settings. Relaunch VI after changing these rows.
+The published DEV.2 build fell back to TAA with automatic exposure. DEV.3 fixes that
+failure. See [the comparison guide](docs/qssr.md#720p--1440p-picture-controls).
 
 **Development build only.** [4K TEST](docs/qssr.md#experimental-720p--4k) adds 720p → 2160p under
 **Graphics → QSSR settings → QSSR target**. It applies on relaunch. The v0.3.0 release
@@ -46,7 +47,11 @@ the game to apply changes. To recenter, face forward and **hold Options for 0.6 
 
 **What we measured.** The DEV.7 test on a base PS5 averaged **39.21 game fps** at 720p → 1440p
 with generation **OFF**. The player reported more comfort and less ghosting at night in the headset.
-The 60 fps default is a target. It has not yet been measured in this configuration on the console.
+In [DEV.3 testing](docs/qssr.md#dev3-console-comparison) with BLEND 60, the enhanced default
+averaged 38.33 game fps. Sustained 60-pair delivery and image quality remain unverified.
+
+> **Exit stability is unresolved.** The console became unreachable after an automated VI close
+> in the CONTROL test. The cause is unknown. Avoid repeated automated launches and closes.
 
 > **Experimental VR software.** An earlier 900p → 1440p build targeting 40→120 produced a
 > blackout and shaking. The cause remains unresolved. Stop using the headset if the picture

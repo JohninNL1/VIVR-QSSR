@@ -11,19 +11,37 @@ inline uint32_t length(uint32_t h) { return h == 0xffff1000u ? 1 : ((h >> 16) & 
 
 // Keep inline constants in their original GPU-visible block. Copy only
 // commands. Validate the entire stream before publishing any part of it.
-inline bool inspect(const uint32_t *src, unsigned n, bool reset, unsigned &words, unsigned &dispatches)
+inline bool inspect(const uint32_t *src, unsigned n, bool reset, unsigned &words, unsigned &dispatches,
+                    unsigned *cursor = nullptr, bool autoExposure = false)
 {
     words = dispatches = 0;
-    if (n <= 40 || ((src[0] >> 8) & 255) != 0x10 || length(src[0]) <= 40 || (src[40] & 1u) != unsigned(reset))
+    if (cursor)
+        *cursor = 0;
+    if (n <= 40 || ((src[0] >> 8) & 255) != 0x10 || length(src[0]) <= 40 || length(src[0]) > n)
+        return false;
+    if (cursor)
+        *cursor = 40;
+    if ((src[40] & 1u) != unsigned(reset))
         return false;
     for (unsigned i = 0; i < n;)
     {
+        if (cursor)
+            *cursor = i;
         const unsigned size = length(src[i]), op = (src[i] >> 8) & 255;
         if ((src[i] >> 30) != 3 || size > n - i)
             return false;
         switch (op)
         {
         case 0x10:
+            break;
+        case 0x50:
+            // VI SDK module, 13.60, 2026-12-31. Only its 2x auto-exposure
+            // preamble has this seven-word DMA_DATA before the first dispatch.
+            // Keep the command verbatim and the inline data at its original VA.
+            if (!autoExposure || n != 12288 || src[0] != 0xc24a1000u ||
+                i != 597 || words != 9 || dispatches || src[i] != 0xc0055000u)
+                return false;
+            words += size;
             break;
         case 0x15:
         case 0x37:
@@ -44,6 +62,8 @@ inline bool inspect(const uint32_t *src, unsigned n, bool reset, unsigned &words
         }
         i += size;
     }
+    if (cursor)
+        *cursor = n;
     return dispatches != 0;
 }
 
@@ -198,12 +218,15 @@ inline bool surface(const uint32_t *d, unsigned w, unsigned h, unsigned fmt)
 }
 inline bool sameBase(const uint32_t *a, const uint32_t *b) { return a[0] == b[0] && ((a[1] ^ b[1]) & 255) == 0; }
 inline bool surfaces(const uint32_t in[3][8], const uint32_t *uav, const uint32_t *srv, unsigned iw, unsigned ih,
-                     unsigned ow, unsigned oh)
+                     unsigned ow, unsigned oh, bool history = false)
 {
     if (!surface(in[0], iw, ih, 0x1d) || !surface(in[1], iw, ih, 0x16) || !surface(in[2], iw, ih, 0x47))
         return false;
-    // QSSR writes the game's native uncompressed tiled FP16 target.
-    if (!surface(uav, ow, oh, 0x47) || !surface(srv, ow, oh, 0x47) || !sameBase(uav, srv) || uav[3] != 0x91b00fac ||
+    // VI 01.002.001 on base 13.60 (2026-12-31). The scene is tiled
+    // mode 27. Both alternating 1440p history pairs use mode 1. Only
+    // the copy shader can write them, through the actual history UAV.
+    const bool layoutOK = uav[3] == 0x91b00fac || (history && uav[3] == 0x90100fac);
+    if (!surface(uav, ow, oh, 0x47) || !surface(srv, ow, oh, 0x47) || !sameBase(uav, srv) || !layoutOK ||
         srv[3] != uav[3] || uav[4] || srv[4] || (uav[5] & 0xf0u) || (srv[5] & 0xf0u) || uav[6] || uav[7] || srv[6] ||
         srv[7])
         return false;
@@ -219,10 +242,22 @@ inline unsigned options(bool reversed, bool exposure, float sharpness)
 {
     return (reversed ? 1u : 0u) | (exposure ? 2u : 0u) | (sharpness > 0.f ? 8u : 0u);
 }
+// Only try subsets of requested optional effects. Keep the exact
+// depth convention even when the only remaining option is reversed Z.
+inline unsigned effectSubset(unsigned requested, unsigned attempt)
+{
+    const unsigned optional = requested & 10u;
+    if (!attempt)
+        return requested;
+    if (optional == 10u && attempt < 3)
+        return requested & ~(attempt == 1 ? 2u : 8u);
+    return requested & ~10u;
+}
 inline bool historyPair(const uint32_t in[3][8], const uint32_t *scene, const uint32_t *uav, const uint32_t *srv)
 {
-    return surface(scene, 2560, 1440, 0x47) && surfaces(in, uav, srv, 1280, 720, 2560, 1440) &&
-           !sameBase(scene, uav) &&
-           !memcmp(scene + 2, uav + 2, 6 * sizeof(uint32_t));
+    return surface(scene, 2560, 1440, 0x47) && scene[3] == 0x91b00fac &&
+           surfaces(in, uav, srv, 1280, 720, 2560, 1440, true) && !sameBase(scene, uav) &&
+           scene[2] == uav[2] && !memcmp(scene + 4, uav + 4, 4 * sizeof(uint32_t)) &&
+           !memcmp(uav + 2, srv + 2, 6 * sizeof(uint32_t));
 }
 } // namespace vq

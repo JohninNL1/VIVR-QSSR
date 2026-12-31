@@ -498,7 +498,7 @@ struct Target
     dcbp_head *cb;
     dcbp_head before;
     uint32_t uav[8], srv[8], history[8];
-    bool extra, masks, copy;
+    bool extra, masks, copy, needsHistory;
 };
 // 01.002.001 TAA binds the current history UAV and rotates its selectors
 // at the frame boundary. Only use the matching pair for this invocation.
@@ -508,13 +508,26 @@ static bool captureHistory(Target &t, uint64_t self)
         return false;
     const auto *v = reinterpret_cast<const uint8_t *>(self);
     unsigned index = v[0x1d0];
-    if (index > 1 || v[0x1d1] != (index ^ 1) || *reinterpret_cast<const uint32_t *>(v + 0x9c))
+    const unsigned mode = *reinterpret_cast<const uint32_t *>(v + 0x9c);
+    // The title restores unscaled history only in mode zero.
+    t.needsHistory = mode == 0;
+    if (calls < 2)
+        flog(logfile, "QSSR 2x: history mode %u selectors %u/%u\n", mode, index, unsigned(v[0x1d1]));
+    if (!t.needsHistory || index > 1 || v[0x1d1] != (index ^ 1))
         return false;
     const auto resource = field(mv_ld(self, 0x278 + 8 * index), 8);
     const auto writeView = mv_ld(self, 0x288 + 8 * index);
-    uint32_t read[8];
-    return resource && field(writeView, 8) == resource && view(writeView, t.history) &&
-           view(field(resource, 0x28), read) && historyPair(g_mv_words, t.uav, t.history, read);
+    uint32_t read[8]{};
+    const bool paired = resource && field(writeView, 8) == resource;
+    const bool writable = view(writeView, t.history);
+    const bool sampled = view(field(resource, 0x28), read);
+    if (calls < 2)
+        flog(logfile, "QSSR 2x: history pair %d write %d read %d, formats %u/%u, dimensions %#x/%#x, "
+                      "layout %#x/%#x, mip %#x, tiling %#x, metadata %d\n",
+             int(paired), int(writable), int(sampled), t.history[1] >> 20 & 511, read[1] >> 20 & 511,
+             t.history[2], read[2], t.history[3], read[3], t.history[4], t.history[5],
+             int(t.history[6] || t.history[7] || read[6] || read[7]));
+    return paired && writable && sampled && historyPair(g_mv_words, t.uav, t.history, read);
 }
 static bool capture(Target &t, uint64_t self)
 {
@@ -551,6 +564,7 @@ static bool capture(Target &t, uint64_t self)
         t.masks = (g_mv_in[12] & 255u) == 1;
         if (t.masks && (!g_mv_in[14] || !g_mv_in[17]))
             return false;
+        t.needsHistory = quality.history;
         t.copy = captureHistory(t, self);
     }
     return true;
@@ -617,7 +631,7 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
     // When the game also needs its auxiliary outputs, retain both
     // original dispatches and append QSSR colour only. Never supply
     // those handles as a particle mask or reuse them across frames.
-    const bool retain = t.masks || (quality.history && !t.copy);
+    const bool retain = t.masks || (t.needsHistory && !t.copy);
     const auto policy = retain ? StockWork::KeepBoth :
                         quality.direct && canSkipPrep(t.before.up, n, r) ?
                         StockWork::SkipBoth : StockWork::ResolveOnly;
@@ -686,8 +700,10 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
     const float rawX = p.jx, rawY = p.jy;
     p.jx = dispatchJitter(rawX, quality.match);
     p.jy = dispatchJitter(rawY, quality.match);
-    p.sharpness = quality.detail;
-    p.options = options(quality.reversed, quality.exposure, p.sharpness);
+    static unsigned effectAttempt;
+    const unsigned requested = options(quality.reversed, quality.exposure, quality.detail);
+    p.options = effectSubset(requested, effectAttempt);
+    p.sharpness = (p.options & 8u) ? quality.detail : 0.f;
     const uint32_t flip = uint32_t(__atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE) + 1);
     const uint64_t now = sceKernelGetProcessTime();
     p.reset = !previous || g_mv_cuts != lastCut || now - lastTime > 200000 ||
@@ -708,9 +724,22 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
         return "dispatch failed";
     }
     const unsigned count = unsigned((uintptr_t(c.up) - uintptr_t(cmd)) / 4);
-    unsigned words, dispatches;
-    if (!inspect(cmd, count, p.reset, words, dispatches) || words > 8192)
+    unsigned words, dispatches, cursor;
+    const bool metering = quality.enabled && (p.options & 2u);
+    if (!inspect(cmd, count, p.reset, words, dispatches, &cursor, metering) || words > 8192)
     {
+        // Log only metadata, never submit an unrecognized stream. A
+        // failed attempt leaves this frame to GTA and resets the next.
+        flog(logfile, "QSSR: rejected flags %#x reset %u count %u first %#x word40 %#x "
+                      "cursor %u header %#x commands %u dispatches %u\n",
+             p.options, p.reset, count, count ? cmd[0] : 0, count > 40 ? cmd[40] : 0, cursor,
+             cursor < count ? cmd[cursor] : 0, words, dispatches);
+        if (quality.enabled && !accepted && (p.options & 10u))
+        {
+            ++effectAttempt;
+            flog(logfile, "QSSR: stock frame, retry flags %#x on next scene\n", effectSubset(requested, effectAttempt));
+            return "retrying optional effects";
+        }
         stopped = true;
         return "unexpected module packets";
     }
@@ -775,6 +804,8 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
              flip, double(rawX), double(rawY), double(p.jx), double(p.jy), p.options, double(bias),
              int(quality.direct), int(t.masks), int(t.copy), int(retain), int(policy == StockWork::SkipBoth));
     }
+    if (retain && (accepted == 1 || accepted % 900 == 0))
+        flog(logfile, "QSSR: kept original dispatches for %s on frame %u\n", t.masks ? "masks" : "history", flip);
     if ((accepted == 1 || accepted % 900 == 0) && !retain)
         flog(logfile,
              "QSSR: native TAA resolve replaced %llu, %u dispatches, jitter %.3f %.3f, Z %.4f..%.1f, reset %u, extra "
@@ -831,7 +862,8 @@ static uint64_t apply(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e
                  target.cb != nullptr, out[0], out[1], out[2], out[3], out[4], out[5], target.srv[0], target.srv[1],
                  target.srv[2], target.srv[3]);
         flog(logfile, "QSSR: apply %llu, accepted %llu, %s, input formats %x/%x/%x, output %ux%u format %x, extra %d\n",
-             (unsigned long long)calls, (unsigned long long)accepted, why ? why : target.masks ? "native after masks" : "native",
+             (unsigned long long)calls, (unsigned long long)accepted, why ? why :
+             target.masks ? "native after masks" : target.needsHistory && !target.copy ? "native after TAA" : "native",
              (g_mv_words[0][1] >> 20) & 511, (g_mv_words[1][1] >> 20) & 511, (g_mv_words[2][1] >> 20) & 511,
              ((out[1] >> 30) | ((out[2] & 0x3fff) << 2)) + 1, ((out[2] >> 14) & 0x3fff) + 1, (out[1] >> 20) & 511,
              int(target.extra));

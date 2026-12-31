@@ -113,6 +113,18 @@ int main(int argc, char **argv)
     assert(vq::options(false, false, 0) == 0 && vq::options(true, true, .15f) == 11);
     assert(vq::options(true, false, 0) == 1 && vq::options(false, true, 0) == 2);
     assert(vq::options(false, false, .25f) == 8);
+    for (unsigned requested : {0u, 1u, 2u, 3u, 8u, 9u, 10u, 11u})
+    {
+        unsigned attempt = 0, flags = vq::effectSubset(requested, attempt);
+        assert(flags == requested);
+        while (flags & 10u)
+        {
+            unsigned next = vq::effectSubset(requested, ++attempt);
+            assert(next < flags && !(next & ~requested) && (next & 1u) == (requested & 1u));
+            assert(attempt <= 3);
+            flags = next;
+        }
+    }
     for (float j : {-.5f, -.324f, 0.f, .117f, .5f})
     {
         assert(vq::dispatchJitter(j, false) == j);
@@ -285,6 +297,20 @@ int main(int argc, char **argv)
     assert(vq::historyPair(in, uav, hist, hist));
     assert(!vq::historyPair(in, uav, uav, uav));
     assert(!vq::historyPair(in, uav, hist, uav));
+    // History and scene have different GPU tile modes in VI. Never
+    // allow that exception for QSSR's main output or mismatched views.
+    hist[3] = 0x90100fac;
+    assert(!vq::surfaces(in, hist, hist, 1280, 720, 2560, 1440));
+    assert(vq::historyPair(in, uav, hist, hist));
+    uint32_t other[8];
+    memcpy(other, hist, sizeof(other));
+    other[3] = 0x91b00fac;
+    assert(!vq::historyPair(in, uav, hist, other));
+    other[3] = 0x90200fac;
+    assert(!vq::historyPair(in, uav, other, other));
+    other[3] = hist[3];
+    other[5] = 0x700000;
+    assert(!vq::historyPair(in, uav, hist, other));
     hist[0] = in[1][0];
     assert(!vq::historyPair(in, uav, hist, hist));
     hist[0] = 5;
@@ -366,6 +392,32 @@ int main(int argc, char **argv)
         assert(!memcmp(game.data(), span.data(), size * 4));
         assert(!memcmp(game.data() + size, work, sizeof(work)));
     }
+    // Reproduce the module's validated auto-exposure prefix. Its
+    // presence outside that exact shape must leave the command unaccepted.
+    {
+        std::vector<uint32_t> cmd(12288, 0xffff1000u);
+        cmd[0] = 0xc24a1000u;
+        cmd[40] = 0x27;
+        cmd[588] = 0xc0027900u;
+        cmd[592] = 0xc0033700u;
+        cmd[597] = 0xc0055000u;
+        cmd[604] = 0xc0031500u;
+        unsigned n, d, pos;
+        assert(!vq::inspect(cmd.data(), cmd.size(), true, n, d, &pos) && pos == 597);
+        assert(vq::inspect(cmd.data(), cmd.size(), true, n, d, &pos, true) && n == 21 && d == 1);
+        std::vector<uint32_t> copy(n);
+        assert(vq::copyPackets(copy.data(), cmd.data(), cmd.size(), false) == n);
+        assert(!memcmp(copy.data(), cmd.data() + 588, n * 4));
+        for (auto header : {0xc0055001u, 0xc0045000u, 0xc0053f00u})
+        {
+            cmd[597] = header;
+            assert(!vq::inspect(cmd.data(), cmd.size(), true, n, d, &pos, true));
+        }
+        cmd[597] = 0xc0055000u;
+        cmd[609] = 0xc0055000u;
+        assert(!vq::inspect(cmd.data(), cmd.size(), true, n, d, &pos, true) && pos == 609);
+        assert(!vq::inspect(cmd.data(), 610, true, n, d, &pos, true));
+    }
     std::vector<uint32_t> frame(46);
     frame[0] = 0xc0271000;
     frame[41] = 0xc0031500;
@@ -374,7 +426,12 @@ int main(int argc, char **argv)
     check_stream(frame);
     frame[40] = 0;
     unsigned n, d;
+    unsigned cursor;
+    assert(!vq::inspect(frame.data(), 40, false, n, d, &cursor) && cursor == 0);
+    assert(!vq::inspect(frame.data(), frame.size(), true, n, d, &cursor) && cursor == 40);
+    assert(vq::inspect(frame.data(), frame.size(), false, n, d, &cursor) && cursor == frame.size());
     frame[41] = 0xc0033f00;
+    assert(!vq::inspect(frame.data(), frame.size(), false, n, d, &cursor) && cursor == 41);
     assert(!vq::inspect(frame.data(), frame.size(), false, n, d));
     frame[41] = 0xc0041500;
     assert(!vq::inspect(frame.data(), frame.size(), false, n, d));

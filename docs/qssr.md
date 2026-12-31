@@ -12,6 +12,44 @@ generation OFF. The early motion and depth copy passed the frame checks. See
 [the complete results](dev7-inputs.md) for what changed between the two read points.
 The v0.3.0 default enables BLEND 60. Its on-console 60-pair target remains unverified.
 
+## DEV.3 console comparison
+
+On 31 December 2026, the same DEV.3 launcher ran three unattended 20-second
+windows on a base PS5, firmware 13.60, PPSA38500 01.002.001. Each used HDR,
+720p → 1440p, 1920 × 2160 per eye and 40 fps with BLEND 60. Collection began
+after 15 seconds of warm-up following the first observed GPU and headset activity.
+These were separate launches without camera or controller input. Scene content
+was not locked. The test did not assess comfort, sharpness or ghosting.
+
+| Path | Game fps | Input ms | QSSR ms | History ms | Stereo block ms | Flip ID gaps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control | 39.17 | 0.124 | 2.043 | Off | 3.10 | 73 / 1,223 (6.0%) |
+| Enhanced, reversed depth | 38.33 | 0.1225 | 2.198 | 0.177 | 3.12 | 86 / 1,225 (7.0%) |
+| Enhanced, native inputs | 38.81 | 0.048 | 2.195 | 0.178 | 3.11 | 302 / 1,173 (25.7%) |
+
+Game rates use successive counter differences. The counters refresh periodically,
+so the actual spans were 720 frames in 18.383 s, 840 in 21.915 s and 840 in
+21.646 s respectively. GPU columns show median samples, with the stereo column
+using the median of interval averages. A gap counts an ID between sampled
+VideoOut flip arguments. Sampling can miss intermediate flips. Dividing gaps
+by observed plus skipped IDs does not measure the percentage of visible drops.
+The timing intervals covered 1,198, 1,174 and 1,135 dequeued pairs respectively
+across 20, 20 and 19 intervals. Hmd2 catch-ups were 63, 63 and 0.
+
+Each mode accepted 900 of 900 calls at the periodic report, with subsequent
+GPU completions. All 780 sampled early copies per window were usable.
+The enhanced paths logged flags 0xb and mip bias −1. Both copied map history
+and skipped the original resolve. Native also skipped preparation and removed
+14.0625 MiB of staging planes. Keep native optional pending repeated testing.
+One window per mode does not establish a performance ranking or sustained 40→60.
+
+**Exit warning.** The console remained reachable after the enhanced and native
+runs. After the final Control run VI closed, then FTP, the control service and
+ping stopped responding. The kernel trace ends with a one-second shell freeze
+warning. No panic was captured. The same buffer-unregister return code
+(0x80290009) also appeared on successful exits. The cause remains unknown.
+Do not repeat automated exit tests until this is understood.
+
 ## Earlier console results, 2026-12-30
 
 On a base PS5 with PS VR2 and HDR enabled, development build 3 loaded the VI package, created the
@@ -146,7 +184,16 @@ See [patch details](game-patches.md).
 
 ## 720p → 1440p picture controls
 
-DEV.2 of v0.3.1 applies these changes only to 1280 × 720 → 2560 × 1440 at either
+On PS5 the v0.3.1-dev.2 prerelease rejected the first automatic exposure command
+and fell back to TAA. Select **FIXED** exposure for that build or use CONTROL.
+DEV.3 recognizes the verified module's seven-word metering command at its measured
+position. If a startup stream is still unrecognized, GTA renders that frame. The next
+frame retries with fewer optional effects, preserving depth orientation. Check the
+logged flags for reversed depth (1), scene metering (2) and sharpening (8).
+A rejected minimal stream stops QSSR. The map copy validates the history views
+independently because VI tiles them differently from the main scene.
+
+The picture menu applies these changes only to 1280 × 720 → 2560 × 1440 at either
 game rate. Use **Graphics → QSSR settings → QSSR picture**. Relaunch to apply.
 CONTROL keeps the original sign, converted depth, fixed exposure, global eye sharpening
 and original TAA preparation. ENHANCED defaults are in [Settings](SETTINGS.md).
@@ -179,7 +226,7 @@ for delivered pairs, holds and missed flips. After a map open/close and a camera
 look for stale frames. Compare slow daylight pans, vegetation, fine wires and night
 lights before enabling BLEND 60. Use 20-second windows with no banners or menus for
 at least six seconds beforehand. Stop immediately for instability or blackout.
-These are planned checks. The DEV.7 times do not measure DEV.2.
+The earlier DEV.7 results used a different renderer and frame generation was off.
 
 ## Experimental 720p → 4K
 
