@@ -81,8 +81,7 @@ static const uint8_t GP_PSSR_ORIG[16] = {0xff, 0x25, 0x0a, 0x33, 0x48, 0x01, 0x6
                                          0x01, 0x00, 0x00, 0xe9, 0x80, 0xef, 0xff, 0xff}; /* jmp [GOT]; push; jmp PLT0 */
 static const uint8_t GP_PSSR_OFF[3] = {0x31, 0xc0, 0xc3};                               /* xor eax,eax; ret */
 static int gp_keep_pssr(void) {
-    struct stat st;
-    return stat(VIVR_DIR "ps5-fg-keep-pssr", &st) == 0;
+    return 0; /* Base build ignores saved Pro switches. */
 }
 /* read-only, before anything is written: can PSSR be live at this launch? (say: log the finding) */
 enum { GP_PSSR_UNREADABLE = -2, GP_PSSR_NO = -1, GP_PSSR_LIVE = 0, GP_PSSR_RESTORE = 1 };
@@ -306,7 +305,18 @@ static int gp_vr_app(int pid) {
  * so it is a flat launch with a notification, and vr_hmd_note tells the module there is no headset. Logged, and written
  * for the menu (its VR patches page says which, and why) */
 #define GP_VR_LAUNCH_FILE VIVR_DIR "ps5-fg-vr-launch.txt"
+static unsigned gp_qssr_number(const char *path, unsigned fallback) {
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return fallback;
+    unsigned n;
+    char extra;
+    int count = fscanf(f, "%u %c", &n, &extra);
+    fclose(f);
+    return count == 1 ? n : fallback;
+}
 static int g_gp_profile;
+static vr_scene_size g_gp_scene;
 static int g_gp_force_tv120;
 /* An external owner of even one setter must not be mixed with our cap.
  * The longer variant covers all five common sites plus both TV locks. */
@@ -377,9 +387,10 @@ static int gp_vr_launch(int pid, uintptr_t base) {
                "Close it, send vr-enable.elf once, then start it again.");
     const unsigned fw = kernel_get_fw_version();
     const int eligible = !ONE_DIAG && vr_profile_supported(fw, sceKernelGetDirectMemorySize());
-    int requested = VR_STOCK;
+    int requested = VR_PROFILE_DEFAULT;
     FILE *setting = fopen(VR_PROFILE_FLAG, "r");
     if (setting) {
+        requested = VR_STOCK; /* malformed selection must not request the 40 fps patch */
         char value[16];
         if (fgets(value, sizeof(value), setting) && (value[1] == 0 || value[1] == '\n' || value[1] == '\r'))
             requested = value[0] - '0';
@@ -394,12 +405,19 @@ static int gp_vr_launch(int pid, uintptr_t base) {
         out("VR: TAA code differs or unreadable, keeping the 60 FPS profile without QSSR\n");
         g_gp_profile = VR_60;
     }
+    unsigned render = 0, target = 1440, gen = VR_GEN_DEFAULT;
+    if (vr_profile_qssr(g_gp_profile)) {
+        render = gp_qssr_number(VR_RENDER_FLAG, 0);
+        target = gp_qssr_number(VR_TARGET_FLAG, 1440);
+        gen = vr_gen_for(g_gp_profile, gp_qssr_number(VR_GEN_FLAG, VR_GEN_DEFAULT));
+    }
+    g_gp_scene = vr_scene_for(g_gp_profile, render, target);
     g_gp_force_tv120 = g_gp_profile == VR_QSSR_40 && up_psp_forces_120hz();
     FILE *f = fopen(GP_VR_LAUNCH_FILE, "w");
     int saved = 0;
     if (f) {
-        saved = fprintf(f, "%s\n%s\nprofile %d %u %d\n", kind ? "vr" : "flat", why, pid,
-                        eligible ? fw : 0u, g_gp_profile) > 0;
+        saved = fprintf(f, "%s\n%s\nprofile %d %u %d %u %u %u\n", kind ? "vr" : "flat", why, pid,
+                        eligible ? fw : 0u, g_gp_profile, g_gp_scene.ih, g_gp_scene.oh, gen) > 0;
         if (fclose(f) != 0)
             saved = 0;
     }
@@ -407,12 +425,13 @@ static int gp_vr_launch(int pid, uintptr_t base) {
         out("VR: could not save the profile for the module, keeping stock settings\n");
         g_gp_profile = VR_STOCK;
     }
-    if (g_gp_profile == VR_QSSR_40)
-        out("VR: 720p, 40 real + 80 generated on PS VR2 at 120 Hz requested, %s\n",
-            g_gp_force_tv120 ? "forced 120 Hz TV lock" : "headset pacing");
-    else if (g_gp_profile)
-        out("VR: 720p, 30 real + 30 generated on 120 Hz, QSSR %s\n",
-            g_gp_profile == VR_QSSR_60 ? "requested" : "off");
+    if (g_gp_profile) {
+        unsigned fps = vr_profile_fps(g_gp_profile);
+        out("VR: game %u fps, %u stereo pairs/s, %s, %up to %up, %s\n",
+            fps, gen ? 60u : fps, vr_profile_qssr(g_gp_profile) ? "QSSR requested" : "TAA",
+            g_gp_scene.ih, vr_profile_qssr(g_gp_profile) ? g_gp_scene.oh : g_gp_scene.ih,
+            gen == VR_GEN_OFF ? "generation off" : gen == VR_GEN_WARP ? "single-source warp" : "motion blend");
+    }
     return kind;
 }
 /* a PS Patch System entry switched on over any line of built-in patch i: its name into name */
@@ -433,19 +452,15 @@ static int gp_psp_over(int i, char *name, size_t cap) {
  * console not known. The player's own Render resolution (/data/vivr/ps5-fg-patch-res-*) is a flat launch's. Its patch
  * id into id ("" = none); 1: PSSR kept */
 #define GP_VR_RES_FLAG VIVR_DIR "ps5-fg-vr-res"
-/* a Pro's VR default (owner 2026-12-04): at PSSR 45 % the head-turn hitches were gone, 0-6 game overruns a 20 s pan
- * against 130-140 at 52 % (docs/vr-tests.md). native/m3b3/vr.inc VR_PSSR_DEFAULT is the same */
-#define GP_VR_PSSR_DEFAULT 45
-/* the PSSR rungs. 52 is 31/60 of 4K (1984x1116), not 50 % (exactly 1920x1080), as the base PS5's 1116p. It was chosen
- * against the heat haze after live switches, which turned out not to depend on the scale (haze-live is that fix). 60 is
- * 2304x1296, the menu's EXTREME (owner 2026-12-07; 67 %, the game's own 2560x1440, was judged overkill) */
-static int gp_vr_pssr_scale(int p) { return p == 35 || p == 40 || p == 45 || p == 52 || p == 60; }
-static int gp_pssr_w(int p) { return p == 52 ? 1984 : 3840 * p / 100; }
-static int gp_pssr_h(int p) { return p == 52 ? 1116 : 2160 * p / 100; }
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
     int p = 0;
     if (g_gp_profile) {
-        snprintf(id, cap, "res-720");
+        if (g_gp_scene.ih == 900 && g_gp_scene.oh == 1080)
+            snprintf(id, cap, "%s", VR_900_HD_ID);
+        else if (g_gp_scene.ih == 720 && g_gp_scene.oh == 1440)
+            snprintf(id, cap, "%s", VR_720_X2_ID);
+        else
+            snprintf(id, cap, vr_profile_qssr(g_gp_profile) ? "res-qssr-%u" : "res-%u", g_gp_scene.ih);
         return 0; /* keep the saved resolution intact for STOCK */
     }
     FILE *f = fopen(GP_VR_RES_FLAG, "r");
@@ -454,26 +469,10 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
             p = 0;
         fclose(f);
     }
-    if (p == 50)
-        p = 52; /* a flag the former 50 % rung saved */
-    const int set = p > 0;
-    if (gp_vr_pssr_scale(p) && model != GP_MODEL_PRO) {
-        if (say)
-            out("game patches: VR launch: PSSR %d %% needs a PS5 Pro - the VR default instead\n", p);
-        p = 0;
-    }
-    if (p <= 0 && model == GP_MODEL_PRO)
-        p = GP_VR_PSSR_DEFAULT;
-    if (gp_vr_pssr_scale(p)) {
-        snprintf(id, cap, "pssr-%d", p);
-        if (say)
-            out("game patches: VR launch: render resolution PSSR %d %% (%dx%d, PSSR kept, upscaled to 4K; %s)\n", p,
-                gp_pssr_w(p), gp_pssr_h(p),
-                set ? GP_VR_RES_FLAG : "a PS5 Pro's VR default; " GP_VR_RES_FLAG " picks another");
-        return 1;
-    }
-    if (p <= 0)
-        p = model == GP_MODEL_BASE ? 1116 : 1296; /* 1296: a console not known (a Pro has its PSSR default) */
+    (void)model;
+    const int set = p == 720 || p == 1080 || p == 1116 || p == 1296 || p == 1344 || p == 1368 || p == 1440;
+    if (!set)
+        p = 1116;
     if (p == 1440)
         id[0] = 0;
     else
@@ -549,12 +548,23 @@ static int gp_vr_pro_owns(const char *id, int vp, struct gp_vr_pro p) {
     return 0;
 }
 
-/* 0: the game's code is not readable yet (call again); 1: done (applied, skipped or nothing switched on) */
+/* 0: waiting for code or a game memory budget. 1: done. -1: unsupported, stop before changes. */
 int one_patch_game(int pid);
 int one_patch_game(int pid) {
     const uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0);
     if (!base)
         return 0;
+    // A Home reading of zero must never authorize game changes. Wait for
+    // VI's own memory budget before selecting any profile or reading mods.
+    const int64_t bytes = sceKernelGetDirectMemorySize();
+    if (bytes == 0)
+        return 0;
+    const int64_t dms_mib = bytes >> 20;
+    if (!vr_profile_supported(kernel_get_fw_version(), bytes)) {
+        out("game check: unsupported memory budget %lld MiB or firmware\n", (long long)dms_mib);
+        return -1;
+    }
+    const int model = GP_MODEL_BASE;
     static int loaded_for; /* the players' files: read once for a game process */
     if (loaded_for != pid) {
         up_load();
@@ -562,14 +572,14 @@ int one_patch_game(int pid) {
         loaded_for = pid;
     }
     int want[GP_COUNT], n = 0, fps = 0, res = 0;
-    int64_t dms_mib = 0;
-    const int model = gp_model(&dms_mib);
+
     static int said; /* this can run more than once for one launch (0 = not readable yet): say it once */
     const int vr = gp_vr_launch(pid, base);
     char vr_on[400] = "", vr_off[200] = "", vr_pro_out[120] = "", vr_res[16] = "";
     const int vr_pssr = vr && gp_vr_res(model, vr_res, sizeof(vr_res), !said);
     const int keep = gp_keep_pssr() || vr_pssr;
     g_gp_keep_pssr = keep && model != GP_MODEL_BASE; /* the game check's (checks.inc) */
+    g_gp_qssr40_1440 = vr && g_gp_profile == VR_QSSR_40 && g_gp_scene.oh == 1440;
     g_gp_vr = vr;                                    /* the game check's TileHeap and the late pool (checks.inc) */
     /* PSSR ON: whether PSSR can really be live decides "PSSR off" and the GPU memory below (read-only here) */
     int pssr = GP_PSSR_NO;
@@ -613,7 +623,7 @@ int one_patch_game(int pid) {
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
-        /* These two patches belong exclusively to the 40 -> 120 VR profile.
+        /* These two patches belong exclusively to the 40 fps VR profile.
          * Do not change any of the user's saved flat-screen switches. */
         if (strcmp(id, VR_40_ID) == 0 || strcmp(id, VR_40_TV_ID) == 0)
             want[i] = g_gp_profile == VR_QSSR_40 && strcmp(id, g_gp_force_tv120 ? VR_40_TV_ID : VR_40_ID) == 0;
@@ -692,6 +702,8 @@ int one_patch_game(int pid) {
         /* a VR launch: the VR render resolution (gp_vr_res) instead of the player's own, which a flat launch keeps */
         if (vr && strncmp(id, "res-", 4) == 0)
             want[i] = strcmp(id, vr_res) == 0;
+        else if (strncmp(id, "res-qssr-", 9) == 0)
+            want[i] = 0;
         /* PSSR's scales and the PS5 preset: PSSR's own patches, written only with PSSR live. At a VR launch the VR
          * resolution PSSR NN % puts its scale in, and the PS5 preset goes in with it unless the VR graphics page's Pro
          * graphics tier is on (gp_vr_pro_read; owner 2026-12-05: PSSR 45 % with the PS5 preset as the default; the

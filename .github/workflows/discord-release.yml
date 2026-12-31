@@ -28,4 +28,9 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: python3 .github/scripts/discord_release.py
+        run: |
+          if [ -z "$DISCORD_WEBHOOK" ]; then
+            echo "Discord webhook not configured. Skipping announcement."
+            exit 0
+          fi
+          python3 .github/scripts/discord_release.py

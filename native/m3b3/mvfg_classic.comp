@@ -73,33 +73,73 @@ vec2 head_map(vec4 q, vec2 pos, vec2 size)
 layout(set = 0, binding = 0) uniform texture2D motion_tex;
 layout(set = 0, binding = 1) uniform texture2D depth_tex;
 layout(std430, set = 0, binding = 2) writeonly buffer Snap { uvec2 px[]; } snap;
-layout(std430, set = 0, binding = 3) buffer Tags { uint tag[4]; } tags;
+layout(std430, set = 0, binding = 3) buffer Tags { uint tag[]; } tags;
+layout(std430, set = 0, binding = 4) readonly buffer Early { uvec2 px[]; } early;
 void main()
 {
     const uvec2 o = gl_GlobalInvocationID.xy;
     if (o.x >= pc.rw || o.y >= pc.rh)
         return;
     const uint slot = slot_of(pc.seq + 1u);
-    /* stale bit 2: the early snapshot (mvfg.inc es_record), this same pass put into the game's command stream right
-     * before PSSR, already copied frame seq+1's motion + depth and wrote its tag - at the frame's end the game may have
-     * reused the motion image. Only the flags are left (an 8x8 dispatch): a menu (STALE), or a camera cut on a frame
-     * whose early snapshot did run. A frame whose early block was missed keeps an older tag: no generated frames */
-    if ((pc.stale & 4u) != 0u)
+    // VI records the scene for j+1 before flip j+1 consumes the
+    // previously prepared block j. A skipped or duplicate scene cannot
+    // borrow a surface from a different frame, even at the same size.
+    const bool preserve = (pc.stale & 8u) != 0u;
+    const bool shape = tags.tag[17] == pc.rw && tags.tag[18] == pc.rh;
+    const bool matched = shape && tags.tag[19] == pc.seq + 1u && tags.tag[23] == 0u;
+    const bool usable = matched && tags.tag[20] < tags.tag[22];
+    // Timing diagnostic. The first workgroup re-reads the exact inputs
+    // of this snapshot at the 64 centres also sampled by QSSR. The result
+    // ring is separate from the first cache line (HUD and head metadata).
+    if ((pc.stale & 4u) != 0u && all(equal(gl_WorkGroupID.xy, uvec2(0))))
     {
-        if (o.x == 0u && o.y == 0u)
+        const uint j = 8u * o.y + o.x;
+        const uint base = 160u + (pc.seq & 7u) * 80u;
+        const ivec2 p = ivec2(((2u * o + 1u) * uvec2(pc.rw, pc.rh)) / 16u);
+        const vec2 v = texelFetch(motion_tex, p, 0).xy;
+        const float z = texelFetch(depth_tex, p, 0).x;
+        const bool good_z = z >= 0.0 && z <= 1.0;
+        const bool marker = all(equal(v, vec2(-10000.0)));
+        const bool good_v = marker || dot(v,v) <= 16000000.0;
+        tags.tag[base + 16u + j] =
+            (good_z && tags.tag[32u + j * 2u] == floatBitsToUint(1.0 - z) ? 1u : 0u) |
+            (good_v && tags.tag[33u + j * 2u] == (marker ? 0u : packHalf2x16(v)) ? 2u : 0u) |
+            (good_z && z > 0.0 ? 4u : 0u) | (good_v && !marker && dot(v,v) > 0.01 ? 8u : 0u) |
+            (good_z && good_v ? 0u : 16u);
+        if (j == 0u)
         {
-            if ((pc.stale & 1u) != 0u)
-                tags.tag[slot] = (pc.seq + 1u) | STALE;
-            else if ((pc.stale & 2u) != 0u && tags.tag[slot] == pc.seq + 1u)
-                tags.tag[slot] = (pc.seq + 1u) | CUT;
+            tags.tag[base] = pc.seq;
+            tags.tag[base + 1u] = tags.tag[16];
+            tags.tag[base + 2u] = uint(matched);
+            tags.tag[base + 3u] = tags.tag[19];
+            tags.tag[base + 4u] = tags.tag[20];
+            tags.tag[base + 5u] = uint(usable);
+            tags.tag[base + 6u] = tags.tag[23];
         }
-        return;
     }
-    const vec2 mv = texelFetch(motion_tex, ivec2(o), 0).xy;
-    const float d = texelFetch(depth_tex, ivec2(o), 0).x;
-    snap.px[slot * RN + o.y * MAX_RW + o.x] = uvec2(packHalf2x16(mv), floatBitsToUint(d));
+    uvec2 sampleBits;
+    if (preserve)
+    {
+        sampleBits = matched ? early.px[o.y * pc.rw + o.x] : uvec2(0u);
+        if (!usable)
+            sampleBits.x = 0u;
+    }
+    else
+    {
+        const vec2 mv = texelFetch(motion_tex, ivec2(o), 0).xy;
+        const float d = texelFetch(depth_tex, ivec2(o), 0).x;
+        sampleBits = uvec2(packHalf2x16(mv), floatBitsToUint(d));
+    }
+    snap.px[slot * RN + o.y * MAX_RW + o.x] = sampleBits;
     if (o.x == 0u && o.y == 0u)
-        tags.tag[slot] = (pc.seq + 1u) | ((pc.stale & 1u) != 0u ? STALE : ((pc.stale & 2u) != 0u ? CUT : 0u));
+    {
+        uint flags = (pc.stale & 1u) != 0u ? STALE : ((pc.stale & 2u) != 0u ? CUT : 0u);
+        if (preserve && !usable)
+            flags = STALE | CUT; // untrusted current or previous endpoint
+        else if (preserve && tags.tag[21] != 0u)
+            flags = CUT;
+        tags.tag[slot] = (pc.seq + 1u) | flags;
+    }
 }
 #elif PASS == 1 // ---------------- prep: 5-tap depth-step dilation; clear active keys + level 0 ----------------
 layout(std430, set = 0, binding = 0) readonly buffer Snap { uvec2 px[]; } snap;
@@ -362,7 +402,11 @@ layout(set = 0, binding = 2, rgba16f) uniform readonly image2D lvl0; // motion a
 layout(std430, set = 0, binding = 3) readonly buffer Keys { uint k[]; } keys;
 layout(std430, set = 0, binding = 4) readonly buffer Snap { uvec2 px[]; } snap;
 #if PASS == 7
-layout(std430, set = 0, binding = 5) buffer Tags { uint tag[4]; } tags;
+// Extend the four tags in the existing 64-byte buffer. The same
+// dispatch writes the HUD result and the two transforms for this block.
+layout(std430, set = 0, binding = 5) buffer Tags {
+    uint tag[4]; vec4 q_ab; vec4 q_prev; vec2 tan_; uint head; uint seq;
+} tags;
 #else
 layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[4]; } tags;
 #endif
@@ -473,6 +517,16 @@ void main()
 {
     if (gl_GlobalInvocationID.x != 0u || gl_GlobalInvocationID.y != 0u)
         return;
+    if ((pc.hud_mask & 16u) != 0u)
+    {
+        tags.q_ab = pc.q_ab;
+        tags.q_prev = pc.q_prev;
+        tags.tan_ = pc.tan_;
+        tags.head = pc.hud_mask & (HEAD | 32u);
+        tags.seq = pc.seq;
+        if ((pc.hud_mask & 1u) == 0u)
+            return;
+    }
     uint n = 0u, around = 0u;
     for (int i = 0; i < 16; ++i)
     {
@@ -500,29 +554,40 @@ void main()
     const bool fresh = (pc.hud_mask & 1u) != 0u && (hud >> 2) == (pc.seq & 0x3fffffffu);
     const bool map_up = fresh && (hud & HUD_MAP) != 0u;
     const bool compass_up = fresh && (hud & HUD_COMPASS) != 0u;
-    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    const ivec2 osz = imageSize(outImg);
-    if (p.x >= osz.x || p.y >= osz.y)
+    // Only the active top-left rectangle is generated in compact mode.
+    // Motion and fixed HUD coordinates stay in display pixels.
+    const ivec2 dst = ivec2(gl_GlobalInvocationID.xy);
+    const bool compact = (pc.hud_mask & 8u) != 0u;
+    const ivec2 osz = compact ? ivec2(3840, 2160) : imageSize(outImg);
+    const ivec2 extent = compact ? ivec2(2560, 1440) : osz;
+    if (any(greaterThanEqual(dst, extent)))
         return;
+    const vec2 c = (vec2(dst) + 0.5) * (compact ? 1.5 : 1.0);
+    const ivec2 p = ivec2(c);
+    if (tags.tag[slot_of(pc.seq)] == (pc.seq | STALE | CUT) ||
+        tags.tag[slot_of(pc.seq - 1u)] == ((pc.seq - 1u) | STALE | CUT))
+    {
+        imageStore(outImg, dst, texelFetch(frameB, p, 0));
+        return;
+    }
     /* a menu (owner 2026-11-28: the bottom-right button hints ghosted): the game stops calling its upscaler, so the
      * motion is the last world frame's and would drag the menu's text along it. A or B without world motion (in the
      * menu, entering it, leaving it): the nearer real frame, like the HUD rectangles. */
     if (tags.tag[slot_of(pc.seq)] == (pc.seq | STALE) || tags.tag[slot_of(pc.seq - 1u)] == ((pc.seq - 1u) | STALE) ||
         tags.tag[slot_of(pc.seq)] == (pc.seq | CUT))
     {
-        imageStore(outImg, p, pc.t < 0.5 && !head_on() ? texelFetch(frameA, p, 0) : texelFetch(frameB, p, 0));
+        imageStore(outImg, dst, pc.t < 0.5 && !head_on() ? texelFetch(frameA, p, 0) : texelFetch(frameB, p, 0));
         return;
     }
     if (tags.tag[slot_of(pc.seq)] != pc.seq)
     {
         /* frame j's motion was never snapshotted (its block did not run): show frame j rather than guess */
-        imageStore(outImg, p, texelFetch(frameB, p, 0));
+        imageStore(outImg, dst, texelFetch(frameB, p, 0));
         return;
     }
     const vec2 S2 = vec2(pc.sx, pc.sy);
     const ivec2 rlim = ivec2(int(pc.rw) - 1, int(pc.rh) - 1);
     const vec2 fsz = vec2(textureSize(frameA, 0));
-    const vec2 c = vec2(p) + 0.5;
     const ivec2 r = clamp(ivec2(c / S2), ivec2(0), rlim);
     const vec4 v = imageLoad(lvl0, r);
     const vec2 m = v.xy * S2;
@@ -623,6 +688,13 @@ void main()
         const float w_stay  = w_ratio * w_du * w_dw;
         o = mix(o, a0 * (1.0 - pc.t) + b0 * pc.t, w_stay);
     }
+    // WARP uses B wherever visible. An uncovered pixel may need A,
+    // but never mix the silhouettes of two differently positioned objects.
+    if ((pc.hud_mask & 32u) != 0u)
+    {
+        const bool use_a = inA && !panelA && (!inB || panelB || (hole && wA >= 0.5));
+        o = use_a ? cA : inB && !panelB ? cB : b0;
+    }
     if (panelA && panelB)
         o = pc.t < 0.5 ? a0 : b0;
     /* the HUD's fixed overlays, never interpolated while they are up (owner 2026-11-28: the minimap still ghosted
@@ -638,7 +710,7 @@ void main()
         if ((minimap && map_up) || (compass && compass_up))
             o = pc.t < 0.5 ? a0 : b0;
     }
-    imageStore(outImg, p, bytes(o.rgb, b0.a));
+    imageStore(outImg, dst, bytes(o.rgb, b0.a));
 }
 #endif
 #endif

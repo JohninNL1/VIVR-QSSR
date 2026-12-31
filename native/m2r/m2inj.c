@@ -515,7 +515,10 @@ int main(void) {
         const int tell = pid > 0 && since >= 5000 && (since - 5000) % 30000 < POLL_MS;
 #ifdef M2INJ_PATCH
         if (pid > 0 && pid != patched) {
-            if (!M2INJ_PATCH((int)pid)) {
+            const int result = M2INJ_PATCH((int)pid);
+            if (result < 0)
+                return 4; /* unsupported hardware, no game changes */
+            if (result == 0) {
                 if (tell)
                     out("found the game (pid %d) %d s ago, but its code cannot be read yet for the game patches - still "
                         "trying\n", (int)pid, since / 1000);

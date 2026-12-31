@@ -166,7 +166,7 @@ static uint64_t g_cmd_ring_switches = 0;
  * it: a hitch, or "worker too far behind" and a pause). The housekeeping thread stats every switch seen so far every
  * 250 ms, writes the ones the menu set, and writes the counters file; the worker only reads the cache. A switch looked
  * up for the first time is stat'ed once, right there. */
-#define SW_MAX 224 /* ~54 fixed switches + vr.inc's ~32 + one for each usable XML patch entry (menu.inc: MX_MAX 64) + room */
+#define SW_MAX 224 /* ~54 fixed switches + vr.inc's ~32 + one for each usable XML patch entry (menu.inc: MX_MAX 80) + room */
 #define SW_TEXT_MAX 32 /* the text kept for a switch read with sw_text (vr.inc's settings: a size, a number) */
 struct sw_ent
 {
@@ -468,6 +468,11 @@ static inline void blk_stage(blk_kind) {}
 #if G6_VR
 #include "qssr_profile.h"
 static int g_vr_profile;
+static int g_vr_gen = VR_GEN_BLEND;
+static bool g_vr_native_block;
+static vr_scene_size g_vr_scene;
+static int g_vr_fg_path; // latched per launch
+static int g_vr_fg_block; // only the recording worker mutates this
 #endif
 #include "mvfg.inc" /* motion-vector frame generation (item 51), the default generator; /data/vivr/ps5-fg-lsfg picks LSFG */
 #if G6_FSR3
@@ -669,7 +674,7 @@ static void game_fps_read(void)
         g_game_fps = 0, g_game_fps_why = "its frame step holds a value this build does not know - no cap of ours";
 #if G6_VR
     else if (g_vr_profile == VR_QSSR_40)
-        g_game_fps = 40, g_game_fps_why = "QSSR 40: verified VI-Patch timing, three headset refreshes per real frame";
+        g_game_fps = 40, g_game_fps_why = "QSSR 40: verified VI-Patch timing, 25 ms game cadence";
 #endif
     else if (data_flag(VIVR_DIR "ps5-fg-patch-fps-40"))
         g_game_fps = 40, g_game_fps_why = "40 LOCK: the game measures its frame time, kept at 40";
@@ -1066,62 +1071,6 @@ static bool submit_gate_wait(VkCommandBuffer cmd, uint64_t seq)
 extern "C" uint32_t ps5vk_ps5_build_inline(VkCommandBuffer cmd, uint32_t *dst, uint32_t max_words,
                                             const void *wait_address, uint32_t wait_value, uint32_t *marker,
                                             uint32_t marker_value); /* patch_driver_ps5inline.py */
-#if G6_MVFG
-/* the early snapshot's block for `frame` (mvfg.inc), built by the worker right after the chain of frame - 2: one
- * dispatch, no wait, its own marker */
-static void es_build(uint64_t frame)
-{
-    static bool said_built = false, said_hit = false;
-    if (!g_es_on || !g_es_hooked || !g_es_cmds_ok || g_es_marker == nullptr)
-        return;
-    if (!said_hit && g_es_hits != 0)
-    {
-        said_hit = true;
-        flog(VIVR_DIR "ps5-worker.txt",
-             "early snapshot: running in the game's stream before PSSR (first frame %llu; built %llu, missed %llu)\n",
-             (unsigned long long)g_es_last_hit, (unsigned long long)g_es_built, (unsigned long long)g_es_misses);
-    }
-    if ((frame % 3600u) == 0u)
-        flog(VIVR_DIR "ps5-worker.txt",
-             "early snapshot: at frame %llu: in the game's stream %llu, missed %llu, built %llu, build fails %llu, "
-             "blocks with it %llu\n",
-             (unsigned long long)frame, (unsigned long long)g_es_hits, (unsigned long long)g_es_misses,
-             (unsigned long long)g_es_built, (unsigned long long)g_es_build_fails,
-             (unsigned long long)g_es_early_blocks);
-    es_slot &s = g_es_slots[frame % ES_RING];
-    __atomic_store_n(&s.state, ES_NONE, __ATOMIC_RELEASE);
-    VkCommandBuffer const cmd = g_es_cmds[frame % ES_RING];
-    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    if (vkResetCommandBuffer(cmd, 0) != VK_SUCCESS || vkBeginCommandBuffer(cmd, &bi) != VK_SUCCESS)
-    {
-        g_es_build_fails++;
-        return;
-    }
-    const bool rec = es_record(cmd, frame);
-    if (vkEndCommandBuffer(cmd) != VK_SUCCESS || !rec)
-    {
-        g_es_build_fails += rec;
-        return;
-    }
-    const uint32_t n =
-        ps5vk_ps5_build_inline(cmd, s.buf, ES_MAX_WORDS, nullptr, 0, (uint32_t *)g_es_marker, (uint32_t)frame);
-    if (n == 0)
-    {
-        g_es_build_fails++;
-        return;
-    }
-    s.frame = frame;
-    s.words = n;
-    __atomic_store_n(&s.state, ES_READY, __ATOMIC_RELEASE);
-    g_es_built++;
-    if (!said_built)
-    {
-        said_built = true;
-        flog(VIVR_DIR "ps5-worker.txt", "early snapshot: first block built (frame %llu, %u words)\n",
-             (unsigned long long)frame, n);
-    }
-}
-#endif
 /* weak: if the loader could not resolve it, the address is 0 and nothing is inlined (real frames only) */
 extern "C" uint32_t *sceAgcCbNop(void *cb, uint32_t dwords) __attribute__((weak));
 /* the AGC command buffer's head (ps5vk_private.h, struct ps5vk_agc_command_buffer) */
@@ -1503,7 +1452,11 @@ static void present_frame_job(const frame_job &j)
                 g_vr_blk_ns_max = ns > g_vr_blk_ns_max ? ns : g_vr_blk_ns_max;
             }
             if (reached)
+            {
                 vr_prof_read(j.seq, polled ? seen : 0);
+                if (s.stereo)
+                    vq::checkInputs(j.seq);
+            }
 #endif
             if (TSC_NS(m0, tsc()) > 30000000ull)
                 EV("%llu ms: chain %llu took %llu ms to reach its marker (reached %d)\n", (unsigned long long)ev_ms(),
@@ -1616,23 +1569,6 @@ static void start_present_thread(void)
     /* the copy flag and the chain marker share the frame label's GPU-visible page (zeroed at allocation) */
     g_copy_flag = (volatile uint64_t *)((volatile uint8_t *)g_label + 64);
     g_chain_marker = (volatile uint32_t *)((volatile uint8_t *)g_label + 128);
-#if G6_MVFG
-    {
-        /* the early snapshot (mvfg.inc): its own command buffers (a block's tables must outlive it) and marker */
-        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        ai.commandPool = g_pool;
-        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        ai.commandBufferCount = ES_RING;
-        g_es_slots = (es_slot *)calloc(ES_RING, sizeof(es_slot));
-        g_es_cmds_ok = g_es_slots && g_vkdevice && g_pool &&
-                       vkAllocateCommandBuffers(g_vkdevice, &ai, g_es_cmds) == VK_SUCCESS;
-        g_es_marker = (volatile uint32_t *)((volatile uint8_t *)g_label + 192);
-        if (g_es_cmds_ok)
-            es_install();
-        else
-            flog(VIVR_DIR "ps5-worker.txt", "early snapshot: no command buffers - off\n");
-    }
-#endif
     flog(VIVR_DIR "ps5-worker.txt", "inline: present thread setstack %d create %d; copy flag %p, chain marker %p\n",
          rc_set, rc_create, (void *)g_copy_flag, (void *)g_chain_marker);
 }
@@ -1741,6 +1677,8 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
          * generator's round, a third from a second round, or the real frame. Not in copy mode: nothing is generated,
          * so the generator's depth is not this block's */
         const bool vr = g_fg_on && !g_fg_copy && vr_active();
+        g_vr_native_block = vr && vr_profile_qssr(g_vr_profile) && g_vr_gen == VR_GEN_OFF;
+        g_vr_fg_block = vr && !g_vr_native_block ? g_vr_fg_path : VR_FG_4K;
         const vr_plan plan = vr ? vr_plan_block(tsc()) : vr_plan{};
         float tg[3] = {0.0f, 0.0f, 0.0f};
         uint32_t ngen = 0;
@@ -1892,7 +1830,12 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
             {
                 s.seq = seq;
                 s.words = n;
+                // Only complete 4K resolves can reach the TV if VR ends before presentation.
                 s.gens = has_gens ? round_gens : 0;
+#if G6_VR
+                if (g_vr_native_block || g_vr_fg_block != VR_FG_4K)
+                    s.gens = 0;
+#endif
                 s.stereo = stereo;
                 s.vr_n = vr_n;
                 s.vr_first = vr_first;
@@ -1907,9 +1850,6 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                 g_build_fails++;
         }
     }
-#if G6_MVFG
-    es_build(seq + 2); /* after this frame's chain: recorded in the order they run (chain seq, then frame seq+2's snapshot) */
-#endif
 
     /* 2. the game rendered it: into the ring - this frame's ring image was frame seq-3's, so chain seq-2 (which
      *    samples it) must be over and present seq-3 (which shows it) done (normally long since) */
@@ -2131,9 +2071,6 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 vr_note_submit(n); /* the game's own GPU time per frame (vr.inc vr_game_time) */
 #endif
                 __atomic_store_n(&g_flip_seq, n, __ATOMIC_RELEASE);
-#if G6_MVFG
-                g_es_next_frame = n + 1; /* what the game records from here on is frame n+1 (the early snapshot) */
-#endif
                 g_hook_calls++;
                 return (uint64_t)(uintptr_t)done;
             }

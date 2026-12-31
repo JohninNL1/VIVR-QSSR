@@ -18,44 +18,52 @@ static void check_stream(const std::vector<uint32_t> &data)
     assert(vq::copyPackets(work.data(), data.data(), count, false) == words);
     // Render pass, main resolve, inline data, optional post pass. The
     // displaced commands must still reference the original inline data.
-    for (bool extra : {false, true})
-    {
-        std::vector<uint32_t> game{0xc0017600, 0x207,  8,          0xc0031500, 160, 90,         1,          1,
-                                   0xc0036300, 0x1234, 2,          0x80000000, 4,   0xc0031500, 480,        270,
-                                   1,          1,      0xc0021000, 123,        456, 789,        0xc0004600, 0x407};
-        if (extra)
-            game.insert(game.end(), {0xc0017600, 0x20c, 1024, 0xc0031500, 480, 270, 1, 1});
-        const unsigned n = unsigned(game.size());
-        vq::Plan plan;
-        assert(!vq::plan(game.data(), n, !extra, plan));
-        assert(vq::plan(game.data(), n, extra, plan));
-        assert(plan.at == 13 && plan.restore == 8 && plan.tail == (extra ? 10 : 2));
-        unsigned need = words + plan.restore + plan.tail;
-        auto b = game;
-        b.resize(n + need + 1);
-        auto replace = [&](unsigned room)
-        { return vq::replace(b.data(), n, extra, work.data(), words, b.data() + n, room); };
-        assert(!replace(need - 1) && !memcmp(b.data(), game.data(), n * 4));
-        for (auto bad : {0xc0033f00u, 0xc0031501u, 0xc0032200u, 0xc1001500u})
+    for (auto scene : {vr_scene_for(VR_QSSR_60, 0, 1440), vr_scene_for(VR_QSSR_40, 720, 1080),
+                       vr_scene_for(VR_QSSR_40, 720, 1440), vr_scene_for(VR_QSSR_40, 900, 1440),
+                       vr_scene_for(VR_QSSR_60, 900, 1080)})
+        for (bool extra : {false, true})
         {
-            b[13] = bad;
-            auto before = b;
-            assert(!replace(need) && b == before);
+            std::vector<uint32_t> game{0xc0017600, 0x207,  8,          0xc0031500, 160, 90,         1,          1,
+                                       0xc0036300, 0x1234, 2,          0x80000000, 4,   0xc0031500, 480,        270,
+                                       1,          1,      0xc0021000, 123,        456, 789,        0xc0004600, 0x407};
+            const auto [iw, ih, ow, oh] = scene;
+            game[14] = ow / 8;
+            game[15] = oh / 8;
+            game[4] = (iw + 7) / 8;
+            game[5] = (ih + 7) / 8;
+            if (extra)
+                game.insert(game.end(), {0xc0017600, 0x20c, 1024, 0xc0031500, ow / 8, oh / 8, 1, 1});
+            const unsigned n = unsigned(game.size());
+            vq::Plan plan;
+            assert(!vq::plan(game.data(), n, !extra, plan, iw, ih, ow, oh));
+            assert(vq::plan(game.data(), n, extra, plan, iw, ih, ow, oh));
+            assert(plan.at == 13 && plan.restore == 8 && plan.tail == (extra ? 10 : 2));
+            unsigned need = words + plan.restore + plan.tail;
+            auto b = game;
+            b.resize(n + need + 1);
+            auto replace = [&](unsigned room)
+            { return vq::replace(b.data(), n, extra, work.data(), words, b.data() + n, room, iw, ih, ow, oh); };
+            assert(!replace(need - 1) && !memcmp(b.data(), game.data(), n * 4));
+            for (auto bad : {0xc0033f00u, 0xc0031501u, 0xc0032200u, 0xc1001500u})
+            {
+                b[13] = bad;
+                auto before = b;
+                assert(!replace(need) && b == before);
+            }
+            b[13] = game[13];
+            b[14] = 480;
+            assert(!replace(need));
+            b[14] = ow / 8;
+            assert(replace(need + 1));
+            assert(vq::op(b[13]) == 0x10 && vq::length(b[13]) == n - 13);
+            assert(!memcmp(b.data(), game.data(), 13 * 4));
+            assert(!memcmp(b.data() + 14, game.data() + 14, (n - 14) * 4));
+            assert(!memcmp(b.data() + n, work.data(), words * 4));
+            assert(!memcmp(b.data() + n + words, game.data(), 3 * 4));
+            assert(!memcmp(b.data() + n + words + 3, game.data() + 8, 5 * 4));
+            assert(!memcmp(b.data() + n + words + 8, game.data() + 22, plan.tail * 4));
+            assert(b.back() == 0xffff1000u);
         }
-        b[13] = game[13];
-        b[14] = 240;
-        assert(!replace(need));
-        b[14] = 480;
-        assert(replace(need + 1));
-        assert(vq::op(b[13]) == 0x10 && vq::length(b[13]) == n - 13);
-        assert(!memcmp(b.data(), game.data(), 13 * 4));
-        assert(!memcmp(b.data() + 14, game.data() + 14, (n - 14) * 4));
-        assert(!memcmp(b.data() + n, work.data(), words * 4));
-        assert(!memcmp(b.data() + n + words, game.data(), 3 * 4));
-        assert(!memcmp(b.data() + n + words + 3, game.data() + 8, 5 * 4));
-        assert(!memcmp(b.data() + n + words + 8, game.data() + 22, plan.tail * 4));
-        assert(b.back() == 0xffff1000u);
-    }
     unsigned copied = 0;
     for (unsigned i = 0; i < count;)
     {
@@ -75,6 +83,12 @@ int main(int argc, char **argv)
     assert(vr_profile_supported(0x13600007, 12438LL << 20));
     assert(!vr_profile_supported(0x13600007, 13654LL << 20));
     assert(!vr_profile_supported(0x13600000, 0));
+    assert(vr_profile_can_arm(0x13600007, 0));
+    assert(vr_profile_can_arm(0x13600007, 12438LL << 20));
+    assert(!vr_profile_can_arm(0x13600007, 13654LL << 20));
+    assert(!vr_profile_can_arm(0x13600007, -1));
+    assert(!vr_profile_can_arm(0x13600007, 1024LL << 20));
+    assert(!vr_profile_can_arm(0x13400000, 0));
     assert(!vr_profile_supported(0x13400000, 12438LL << 20));
     for (int i = -1; i < 5; ++i)
     {
@@ -82,29 +96,98 @@ int main(int argc, char **argv)
         assert(vr_profile_select(1, 1, i) == (i >= 1 && i <= 3 ? i : 0));
     }
     assert(VR_QSSR_60 == 2 && VR_QSSR_40 == 3);
+    const int initial = vr_profile_select(1, 1, VR_PROFILE_DEFAULT);
+    assert(initial == VR_QSSR_40 && vr_profile_fps(initial) == 40);
+    assert(vr_gen_for(initial, VR_GEN_DEFAULT) == VR_GEN_BLEND);
+    assert(vr_profile_select(1, 1, VR_STOCK) == VR_STOCK);
+    assert(vr_gen_for(initial, VR_GEN_OFF) == VR_GEN_OFF);
+    assert(vr_profile_select(1, 0, VR_PROFILE_DEFAULT) == VR_STOCK);
+    const auto fresh = vr_scene_for(initial, 0, 1440);
+    assert(fresh.iw == 1280 && fresh.ih == 720 && fresh.ow == 2560 && fresh.oh == 1440);
+    const auto doubled = vr_scene_for(VR_QSSR_40, 0, 1440);
+    assert(doubled.iw == 1280 && doubled.ih == 720 && doubled.ow == 2560 && doubled.oh == 1440);
+    assert(vr_scene_for(VR_QSSR_40, 720, 1080).oh == 1080);
+    assert(vr_scene_for(VR_QSSR_60, 0, 1440).ih == 1116);
+    for (int path : {VR_FG_4K, VR_FG_1440, VR_FG_DIRECT})
+    {
+        assert(vr_fg_path(VR_QSSR_40, doubled, path, 1) == path);
+        assert(vr_fg_path(VR_QSSR_40, doubled, path, 0) == VR_FG_4K);
+        assert(vr_fg_path(VR_QSSR_60, doubled, path, 1) == path);
+        for (unsigned opt : {720u, 900u})
+            assert(vr_fg_path(VR_QSSR_40, vr_scene_for(VR_QSSR_40, opt, 1080), path, 1) == VR_FG_4K);
+        assert(vr_fg_block(path, 1, 1, 1280, 720) == path);
+        assert(vr_fg_block(path, 0, 1, 1280, 720) == VR_FG_4K);
+        assert(vr_fg_block(path, 1, 0, 1280, 720) == VR_FG_4K);
+        assert(vr_fg_block(path, 1, 1, 1600, 900) == VR_FG_4K);
+        assert(vr_fg_resolves(path, 2) == (path == VR_FG_DIRECT ? 0u : 2u));
+    }
+    assert(vr_fg_path(VR_QSSR_40, doubled, 9, 1) == VR_FG_4K);
+    const auto high = vr_scene_for(VR_QSSR_40, 900, 1440);
+    assert(high.iw == 1600 && high.ih == 900 && high.ow == 2560 && high.oh == 1440);
+    assert((high.ih + 7) / 8 == 113 && high.iw * high.ih % 64 == 0);
+    assert(vr_scene_for(VR_QSSR_40, 1080, 1080).ih == 720);
+    for (int mode : {VR_QSSR_40, VR_QSSR_60})
+    {
+        for (unsigned h : {720u, 900u, 1116u})
+            for (unsigned target : {1080u, 1440u})
+            {
+                auto scene = vr_scene_for(mode, h, target);
+                assert(scene.ih == h && scene.oh == (h == 1116 ? 1440 : target));
+                assert(scene.iw * 9 == scene.ih * 16 && scene.ow * 9 == scene.oh * 16);
+                assert(scene.iw * scene.ih % 64 == 0 && scene.iw < scene.ow);
+            }
+    }
+    assert(vr_scene_for(VR_QSSR_60, 0, 1080).ih == 900);
+    assert(vr_scene_for(VR_60, 720, 1080).ih == 1116);
+    assert(vr_gen_for(VR_QSSR_40, 42) == VR_GEN_BLEND);
     assert(vr_profile_confirm(VR_QSSR_40, 0, 1) == VR_QSSR_60);
     assert(vr_profile_confirm(VR_QSSR_40, 1, 0) == VR_QSSR_60);
     assert(vr_profile_confirm(VR_QSSR_40, 1, 1) == VR_QSSR_40);
     for (int mode : {VR_60, VR_QSSR_60, VR_QSSR_40})
     {
-        const bool fast = mode == VR_QSSR_40;
+        const unsigned fps = vr_profile_fps(mode);
         assert(vr_profile_qssr(mode) == (mode != VR_60));
-        assert(vr_profile_fps(mode) == (fast ? 40u : 30u));
-        float t[3]{};
-        const unsigned n = vr_profile_times(mode, t);
-        assert(n == (fast ? 3u : 2u) && t[n-1] == 1.f);
-        for (unsigned j = 0; j < n; ++j)
-            assert(t[j] == float(j+1)/float(n));
-        unsigned views = 0;
-        for (int i = 1; i <= 120; ++i)
+        assert(vr_profile_half_rate(mode) && !vr_profile_half_rate(VR_STOCK));
+        assert(fps == (mode == VR_QSSR_40 ? 40u : 30u));
+        for (int request : {VR_GEN_OFF, VR_GEN_BLEND, VR_GEN_WARP})
         {
-            assert(!vr_profile_repeat(VR_STOCK, i));
-            views += !vr_profile_repeat(mode, i);
-            assert(views == (fast ? unsigned(i) : unsigned(i + 1) / 2));
+            const int gen = vr_gen_for(mode, request);
+            const unsigned rate = gen ? 60 : fps;
+            unsigned made = 0, consumed = 0, interpolated = 0;
+            for (unsigned b = 0; b < fps; ++b)
+            {
+                float t[3]{};
+                unsigned n = vr_profile_times(mode, gen, b, t);
+                assert(n >= 1 && n <= 2);
+                for (unsigned j = 0; j < n; ++j)
+                {
+                    ++made;
+                    assert(t[j] > 0 && t[j] <= 1);
+                    const double error = (b + double(t[j])) / fps - double(made) / rate;
+                    assert(error > -1e-8 && error < 1e-8);
+                    interpolated += t[j] < 1.f;
+                }
+            }
+            for (unsigned k = 1; k <= 60; ++k)
+                consumed += !vr_profile_repeat(mode, gen, k);
+            assert(consumed == rate && made == rate);
+            assert(interpolated == (gen ? fps : 0));
         }
-        assert(views == n * vr_profile_fps(mode));
-        assert(views - vr_profile_fps(mode) == (fast ? 80u : 30u));
     }
+    unsigned carry = 0;
+    unsigned long long due = 0;
+    for (unsigned k = 1; k <= 360000; k++)
+    {
+        due = vr_next_slot(due, due, &carry);
+        assert(due == k * 1000000ull / 60);
+    }
+    assert(vr_next_slot(100, 80000, &carry) == 96666);
+    vr_gaze_clock eye{};
+    assert(!vr_gaze_fresh(&eye, 0, 100));
+    assert(vr_gaze_fresh(&eye, 123, 100));
+    assert(vr_gaze_fresh(&eye, 123, 50099));
+    assert(!vr_gaze_fresh(&eye, 123, 50100));
+    assert(vr_gaze_fresh(&eye, 124, 50101));
     uint32_t in[3][8]{}, uav[8]{}, srv[8]{};
     auto surface = [](uint32_t *p, unsigned w, unsigned h, unsigned fmt, unsigned addr)
     {
@@ -116,16 +199,60 @@ int main(int argc, char **argv)
     surface(in[0], 1280, 720, 0x1d, 1);
     surface(in[1], 1280, 720, 0x16, 2);
     surface(in[2], 1280, 720, 0x47, 3);
-    surface(uav, 3840, 2160, 0x47, 4);
+    surface(uav, 1920, 1080, 0x47, 4);
     memcpy(srv, uav, sizeof(srv));
-    assert(vq::surfaces(in, uav, srv));
+    assert(vq::surfaces(in, uav, srv, 1280, 720, 1920, 1080));
     srv[0] = 5;
-    assert(!vq::surfaces(in, uav, srv));
+    assert(!vq::surfaces(in, uav, srv, 1280, 720, 1920, 1080));
     srv[0] = uav[0] = 3;
-    assert(!vq::surfaces(in, uav, srv));
+    assert(!vq::surfaces(in, uav, srv, 1280, 720, 1920, 1080));
     srv[0] = uav[0] = 4;
     surface(in[0], 1920, 1080, 0x1d, 1);
-    assert(!vq::surfaces(in, uav, srv));
+    assert(!vq::surfaces(in, uav, srv, 1280, 720, 1920, 1080));
+    surface(in[0], 1984, 1116, 0x1d, 1);
+    surface(in[1], 1984, 1116, 0x16, 2);
+    surface(in[2], 1984, 1116, 0x47, 3);
+    surface(uav, 2560, 1440, 0x47, 4);
+    memcpy(srv, uav, sizeof(srv));
+    assert(vq::surfaces(in, uav, srv, 1984, 1116, 2560, 1440));
+    uav[6] = 1;
+    assert(!vq::surfaces(in, uav, srv, 1984, 1116, 2560, 1440));
+    uav[6] = 0;
+    assert(!vq::surfaces(in, uav, srv, 1984, 1116, 1984, 1116));
+    surface(in[0], 1280, 720, 0x1d, 1);
+    surface(in[1], 1280, 720, 0x16, 2);
+    surface(in[2], 1280, 720, 0x47, 3);
+    assert(vq::surfaces(in, uav, srv, 1280, 720, 2560, 1440));
+    assert(!vq::surfaces(in, uav, srv, 1280, 720, 1920, 1080));
+    surface(in[0], 1600, 900, 0x1d, 1);
+    surface(in[1], 1600, 900, 0x16, 2);
+    surface(in[2], 1600, 900, 0x47, 3);
+    assert(vq::surfaces(in, uav, srv, 1600, 900, 2560, 1440));
+    assert(!vq::surfaces(in, uav, srv, 1984, 1116, 2560, 1440));
+    // The setup order captured in the base PS5's 97-word apply.
+    std::vector<uint32_t> span;
+    auto packet = [&](unsigned op, unsigned k)
+    {
+        span.push_back(0xc0000000u | (op << 8) | ((k - 2) << 16));
+        span.resize(span.size() + k - 1, 0);
+    };
+    packet(0x50, 7);
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        packet(0x49, 8);
+        packet(0x79, 3);
+        packet(0x3c, 7);
+        packet(0x79, 3);
+        packet(0x58, 8);
+        packet(0x63, 5);
+        packet(0x76, 6);
+        span.insert(span.end(), {0xc0031500u, i ? 320u : 248u, i ? 180u : 140u, 1, 1});
+    }
+    vq::Plan native;
+    assert(span.size() == 97 && vq::plan(span.data(), span.size(), false, native, 1984, 1116, 2560, 1440));
+    assert(native.at == 92 && !native.tail && native.restore == 22);
+    assert(!vq::plan(span.data(), span.size(), false, native, 1984, 1116, 1984, 1116));
+    assert(!vq::surfaces(in, uav, srv, 1280, 720, 1920, 1080));
     std::vector<uint32_t> frame(46);
     frame[0] = 0xc0271000;
     frame[41] = 0xc0031500;

@@ -1,28 +1,65 @@
 # Base PS5 VR profiles
 
-Experimental, for PPSA38500 v01.002.001 on 13.60. No on-console VIVR performance or image quality result yet.
-The Longshot 4K scene measured 13.3 ms with QSSR and 18.8 ms with FSR 4. VI has a different baseline.
-Both QSSR profiles target the main TAA resolve before post-processing. Compare 60 FPS with QSSR 30→60
-to isolate reconstruction, then compare the two QSSR profiles for pacing.
+For PPSA38500 v01.002.001 on a base PS5 with firmware 13.60. **Use a matching launcher and
+module.** The alpha.1 release only accepts the Longshot package, which VI rejected with
+`0x80020063`. Version 0.3.0 uses VI's SDK pair and a separate output scale.
+Do not mix the v0.3.0 module with the alpha.1 launcher.
+
+## Release baseline
+
+DEV.7 on 31 December 2026 held about 39.21 real fps in one measured interval with HDR and
+generation OFF. The early motion and depth copy passed the frame checks. See
+[the complete results](dev7-inputs.md) for what changed between the two read points.
+The v0.3.0 default enables BLEND 60. Its on-console 60-pair target remains unverified.
+
+## Earlier console results, 2026-12-30
+
+On a base PS5 with PS VR2 and HDR enabled, development build 3 loaded the VI package, created the
+79,233,024-byte context and left a 176 MiB free extent for the headset. The game supplied a 1984 × 1116
+scene and a 2560 × 1440 FP16 destination. The log showed 30 real plus 30 generated frames per second
+with 120 Hz headset output. Of the first 5,400 apply calls, 5,220 used QSSR. The others kept TAA for
+unrecognized commands. QSSR resumed automatically. The median of 62 GPU timestamp samples was
+2.04 ms for reconstruction alone. The readback returned changing finite scene values.
+
+The run also recorded late flips, queue holds and trims. The result demonstrates GPU execution.
+It does not establish a stable frame rate in every scene, visual quality or a speedup over TAA.
+
+**DEV.4, QSSR 40→120 at 900p → 1440p failed the headset test.** The player reported a blackout
+followed by shaking. Keep 30→60 as the baseline. The 720p → 1080p option remains unverified.
+
+The headset-paced 40 fps patch applied at all five sites. Motion and depth used 1600 × 900,
+the resolve target was 2560 × 1440 and the seven eye slots each used 1920 × 2160 per eye.
+The largest free extent after setup was 210 MiB. QSSR accepted its first 1,800 calls, and
+GPU completion samples continued through 1,950. Median reconstruction time was 2.06 ms
+across 66 samples, excluding input conversion and readback.
+
+From the first-person transition to the first wheel/menu flag, the VR log recorded 654 blocks
+and 1,959 dequeued pairs over 22 roughly one-second intervals. The headset reported 1,371 flips
+and 1,292 intervals without a new flip, about 62 flips per second at 120 Hz. This works out to
+about 29.5 real frames per second, or 33.9 ms per frame against a 25 ms target. Median VIVR
+GPU block time was 7.83 ms. The display missed updates frequently even with no VR thread wake
+over 2 ms late in those intervals. The log showed no headset restart, pose failure or submit
+failure. These counters do not identify the cause of the blackout.
 
 ## Prepare the QSSR module
 
 **Bring your own `libScePsmlMfsr2b.prx`.** Both QSSR profiles use this exact base PS5 module.
-The release contains no PRX. The helper uses your local file and never downloads the module.
+The [v0.3.0 release](https://github.com/johninnl-mirror/vivr-qssr/releases/tag/vr-v0.3.0) contains no PRX. The helper uses your local file and never downloads the module.
 The original file and the installable copy have the same name. Identify yours by size and SHA-256.
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Original plaintext PRX | 969,078 | `757ae2046fde3104548289a7908ec3b94a20eecff12a20fe2ea016bae84be75b` |
-| Ready for VIVR | 930,266 | `1dbcd69a92d604a632d6f0cfa05f00b6e80ff928881efa025560ee02f704d06c` |
+| Ready for v0.3.0 | 930,266 | `76ee9f5eb882646183734cd4e3dacfbcbf16ba3f4d8c9465236d8b78fa7338bb` |
+| Longshot package, incompatible with VI | 930,266 | `1dbcd69a92d604a632d6f0cfa05f00b6e80ff928881efa025560ee02f704d06c` |
 
-If you already have the ready file from your own Longshot build, verify it and skip straight to copying it.
-If neither hash matches, stop. A similar filename or another version of the module is insufficient.
+If you already have the verified **VI SDK package**, use it directly. If you have the Longshot package,
+start again from your original plaintext PRX. The helper will reject unknown files.
 
 ### Build a loader-ready copy on macOS or Linux
 
-1. Download **Source code (zip)** from the [VIVR QSSR release](https://github.com/johninnl-mirror/vivr-qssr/releases)
-   and extract it, or use a checkout at the same tag. Open a terminal in the extracted project root.
+1. Use the same source revision as your launcher. Open a terminal in the project root.
+   The older alpha.1 helper creates a different module package.
 2. Install Python 3.9 or later. To prepare the original PRX, also install a C++20 compiler and zlib development
    headers. On macOS, use Xcode Command Line Tools. On Debian or Ubuntu, use `python3`, `g++` and `zlib1g-dev`.
    No PS5 SDK, game executable or Longshot checkout is required for this step.
@@ -45,7 +82,7 @@ If neither hash matches, stop. A similar filename or another version of the modu
    The helper prints the full output path and reuses an existing verified output.
 
 5. With the game closed, copy the **930,266-byte** file to **`/data/vivr/libScePsmlMfsr2b.prx`** on the PS5.
-   The helper puts it under `dist/qssr/data/vivr/` in the extracted project. If you already had a verified
+   The helper puts it under `dist/qssr-vi/data/vivr/` in the extracted project. If you already had a verified
    ready copy, use that file directly. The launcher reads this file from storage. Send only the ELF payloads to the ELF loader.
 
 Check `/data/vivr/ps5-worker.txt` after launching with a QSSR profile. A missing or mismatched module
@@ -54,50 +91,96 @@ and `GPU completed` to confirm that frames reached the GPU.
 
 ## Switch profiles without reinstalling
 
-Install the owner-supplied module once and send the resident launcher once per boot. The public release
-contains the launcher and VR setup tool only. A clean install starts on STOCK. Choose QSSR 30→60
-for the initial comparison. Updating the launcher preserves your saved choice.
+Use a **base PS5 on 13.60**. Version 0.3.0 checks firmware before arming and requires a base PS5 memory budget once VI starts.
+The clean-install default is **QSSR 40→60** with BLEND 60, 720p input and 1440p output. The older 40→120 experiment had a blackout followed by shaking.
+Stop if output becomes unstable. The new options have only been tested offline.
 
-1. Hold the touchpad for 0.6 seconds. In the headset choose **Graphics → VR profile**. On the TV use
-   **Game patches → VR settings → VR graphics → VR profile**.
-2. Select **QSSR 30→60** or **QSSR 40→120** with left/right. Close the menu and let the setting save.
+1. Hold the touchpad for 0.6 seconds. In the headset choose **Graphics → VR profile**.
+   On the TV use **Game patches → VR settings → VR graphics → VR profile**.
+2. Select QSSR, open **QSSR settings**, then choose **Game FPS**, **Frame generation**,
+   **Render resolution** and **QSSR target**. Close the menu to save.
 3. Close the game normally. Once the launcher is armed again, relaunch with PS VR2 connected.
    The same launcher and QSSR module stay installed. Switch back the same way.
+4. Put on PS VR2, sit upright and face forward. Hold Options for 0.6 seconds or press L1 + R1 + Triangle
+   to recenter. A headset resting off to the side during setup can put the camera far from its intended position.
 
-The row sets the next launch. The setting is a single digit in `/data/vivr/ps5-fg-vr-profile`.
-The loader records its decision for this process in `/data/vivr/ps5-fg-vr-launch.txt`.
+## Choose the rate and resolution
 
-| Profile | Value | Scene | Game and headset |
+| Game FPS | Frame generation | Target | What the game supplies |
 | --- | --- | --- | --- |
-| STOCK | absent or 0 | Existing VR selection, 1116p by default | Default 30 → 90 |
-| 60 FPS | 1 | 1280 × 720 | 30 → 60, each pair held for two 120 Hz refreshes |
-| QSSR 30→60 | 2 | 1280 × 720 | Same cadence, QSSR in the game's scene pass |
-| QSSR 40→120 | 3 | 1280 × 720 | 40 real and 80 generated, one new pair per 120 Hz refresh |
+| 30 | OFF | 30→30 | One real stereo pair per game frame |
+| 40 | OFF | 40→40 | One real stereo pair per game frame |
+| 30 | BLEND 60 or WARP 60 | 30→60 | A midpoint followed by the real pair |
+| 40 | BLEND 60 or WARP 60 | 40→60 | Three equally spaced samples per two game intervals |
 
-The launcher contains no copy. The VIVR module checks size and hash before loading. A missing or
+At 40 fps a game interval lasts 25 ms. In every 50 ms, the generated views fall at 16.67 ms
+and 33.33 ms, followed by a real view at 50 ms. This keeps 60 evenly spaced content times.
+Showing every game endpoint plus an extra midpoint every other frame would make uneven steps.
+
+PS VR2 uses the same half-rate configuration as Ghostlight. VIVR schedules 60 submissions each
+second and the headset handles intervening 120 Hz panel refreshes. With generation OFF the same
+pair and pose are resubmitted for unused slots. At 40→40 this means uneven holds on the 60 Hz
+submission grid. Only 40 new pairs are drawn. A half-rate configuration failure stops VR output.
+The TV stays at its own rate. STOCK keeps the original VR scheduler.
+
+AUTO gives 720p → 1440p at 40 and 1116p → 1440p at 30. A 1080p target accepts 720p or 900p input.
+A 1440p target also accepts 1116p. UI and eye sizes are separate from these scene dimensions.
+The [settings table](SETTINGS.md) lists persistence, conflict handling and defaults.
+The legacy combined resolution file is ignored. The previous 40→120 profile value now selects
+the 40 fps game cap. All options use one launcher. Only the next game launch picks up changes.
+
+Frame generation OFF bypasses temporal scatter and colour synthesis while retaining stereo depth.
+BLEND 60 is the default. WARP 60 is an experimental comparison. See
+[the frame-generation analysis](frame-generation-comparison.md) for what each can and cannot fix.
+
+The launcher contains no copy of the QSSR module. The VIVR module checks size and hash before loading. A missing or
 incompatible file, loader refusal, insufficient memory or rejected dispatch leaves the selected cadence
 using VI's TAA. An unsupported command layout leaves the original dispatch in place. The profile row shows
 the selection. Check the worker log for actual use. Return to STOCK to stop requesting QSSR.
 
-Leave external FPS options and forced TV output off. The 40→120 profile selects VI-Patch's
-frame-time changes and 40 fps setters itself. Its normal path needs only a 120 Hz **headset**.
-If PS Patch System is already configured to force the TV to 120 Hz, VIVR includes VI-Patch's TV
-lock as well. See [patch details](game-patches.md). An external FPS entry disables the experimental
-profile at launch. Missing 40 fps patch confirmation downgrades the headset to QSSR 30→60.
-A mismatch in the TAA code check selects plain 60 FPS.
+Leave external FPS and forced TV output off. The 40 fps profile selects VI-Patch timing itself.
+If the PS Patch System already forces 120 Hz TV output, the loader includes the matching lock.
+If the 40 fps patch cannot be verified the module falls back to 30 game fps and preserves the
+interpolation setting. External FPS patches can disable the experimental profile.
+See [patch details](game-patches.md).
 
-The headset uses its own 120 Hz mode. VIVR already has the same 720p and 1080p resolution writes as
-VI-Patch. Let VIVR set 720p. Avoid the exact 1080p **scene** size because the HUD can overwrite motion
-vectors there. See [the motion capture findings](upstream-v09-frame-time.md). The QSSR **output** has
-its own allocation and cannot alias the game's HUD through that resolution patch.
+## Stereo paths
+
+For 40 game fps, generation enabled and 720p → 1440p, the menu shows **Stereo path**.
+The loader verifies the game build and the module checks the current launch and timing patch.
+
+| Selection | Generated views |
+| --- | --- |
+| 4K | Full 3840 × 2160 colour followed by the stereo warp |
+| 1440P (default) | 2560 × 1440 active region inside existing 4K allocations |
+| DIRECT | Resolve colour while projecting each eye, without a generated colour surface |
+
+The intermediate paths reuse the existing 4K allocations so the TV path can resume. DIRECT keeps
+motion preparation, the active scatter field, depth, visibility marks and HUD detection. It moves colour
+interpolation into the stereo warp. For generated views it uses bilinear sampling with depth rejection,
+skips separate sharpening and uses a single background sample for uncovered regions. Check for
+shimmer, edge trails, HUD stability and differences between eyes. The real pair keeps its usual filters.
+If DIRECT pipeline creation fails the module tries 1440P, then 4K. A different live motion size
+uses full-size generation. Only full 4K intermediates may be presented on the TV.
+
+Check `/data/vivr/ps5-worker.txt` for the actual path and QSSR GPU completions and
+`/data/vivr/ps5-vr.txt` for headset flips, holds, catch-ups and GPU times.
+In DIRECT, the resolves counter includes the HUD and camera metadata dispatch. Temporal colour
+work appears in warp. Compare full blocks and delivered flips at the same location.
+On 2026-12-30 the compiled shaders ran on an Apple M4 Pro with MoltenVK.
+Synthetic frames checked the colours at one third and two thirds, independent occlusion keys,
+eye guard bands, a camera cut and missing motion history. A moving edge with four pixels
+of disparity landed at x=38/34 and then 36/32 in the left/right 64 × 32 test views
+in both SDR and packed HDR, with both new paths. These checks cover shader math.
+PS5 compilation at run time, QSSR dispatch, visual stability and frame times remain unverified
+for this mode. The cause of the DEV.4 blackout is still unknown.
 
 ## What runs
 
-MOTION remains the VR frame generator. FSR 3.1 frame interpolation is a TV option. PS5 Pro keeps PSSR.
-The loader gates profile selection by its firmware reading, model and VR launch. All profiles
-keep the usual Hmd2 presence check and per-refresh reprojection. The 60 fps modes use six eye slots.
-40→120 uses seven slots for three-pair blocks, with 720p depth history to leave room for QSSR.
-The TV still receives a copy of the real frames. It shares the scene render with the headset. The default eye scale is 1.0. Remove custom eye scale settings for a matched comparison.
+MOTION provides motion and depth for the headset. FSR 3.1 frame interpolation is a TV option.
+The base build excludes Pro presets and live PSSR controls. The experimental profiles use six
+eye slots and size depth history to the render input. The TV gets a copy of the real frames.
+The default eye scale is 1.0. Remove custom eye scale settings for a matched comparison.
 
 ### What the executable establishes
 
@@ -123,22 +206,29 @@ The render hook checks the actual view formats, dimensions, command segment, dis
 The worker prepares the conversion pipelines and private descriptor tables in advance. The GPU reads
 the game's color, motion towards the previous frame in render pixels and reversed depth. It converts
 depth to near zero and supplies single-level linear RGBA16F, RG16F and R32F planes to Mfsr2b.
-QSSR reconstructs 1920 × 1080. A filtered expansion fills VI's 3840 × 2160 scene target before
-later effects and HUD composition. The 1080p intermediate limits memory use. This is not a 4K QSSR dispatch.
+The selected target is 2560 × 1440 or 1920 × 1080.
+QSSR writes directly into the game's uncompressed scene target before later effects and HUD composition.
+Only motion, depth and input color are staged. This avoids a separate 28.125 MiB output allocation at 1440p.
+The second shader samples the scene target to confirm GPU completion.
+DEV.7 also stores the original reversed-Z depth and motion before the game can reuse the images.
+Each accepted dispatch labels the snapshot with the expected game frame. MOTION checks that
+label, size, duplicate status and field validity before using it. See [input diagnostics](dev7-inputs.md).
+The VR settings page reports active QSSR only after a completed GPU sample. An initialization
+failure or sustained fallback triggers a headset warning.
 
 On a matched frame the render hook reserves contiguous command space in the same segment.
 It leaves original inline data at its original addresses, emits the conversion and QSSR commands,
 replays shader state and keeps the remaining operations. A single NOP skips the superseded dispatch
 and old suffix. The eight slots each have a completion fence. GPU timestamps measure the input,
-module and output steps. Hmd2 retains a 160 MiB reserve. No independent submit or queue idle is needed.
+module and readback steps. Hmd2 retains a 160 MiB reserve. No independent submit or queue idle is needed.
 
 After a replacement, VI receives a private copy of its inputs with history reset for its next
 recording, so a fallback frame can run without stale TAA history. QSSR tracks its own history and
 resets after cuts, gaps and fallback. The implementation assumes linear scene color with unit
-pre-exposure and opaque output alpha. Validate brightness, temporal stability, HDR and post effects
+pre-exposure with the game’s own render target. Validate brightness, temporal stability, HDR and post effects
 on hardware. The executable alone cannot establish the live resource descriptors or the emitted packets.
 
-## Hardware acceptance still required
+## Repeat the hardware comparison
 
 Use the normal VIVR installation on a known supported system. Deploy only while the game is closed,
 allowing at least 20 seconds after exit. Keep each measurement window to 20 seconds. Repeat each
@@ -147,18 +237,16 @@ visible for at least six seconds before measuring. Enable `/data/vivr/ps5-fg-vr-
 
 1. Establish STOCK, then 60 FPS without the module. Check stationary, slow head pan and driving with
    HUD visible. Compare dropped pairs, unexpected holds, catch-ups and game overruns.
-2. Repeat in QSSR 30→60. In `/data/vivr/ps5-fg-loader.txt` confirm VR and the 720p patch.
+2. Repeat in QSSR 30→60. In `/data/vivr/ps5-fg-loader.txt` confirm VR and the 1116p patch.
    In `/data/vivr/ps5-worker.txt` look for `QSSR: ready`, `native TAA resolve replaced` and `GPU completed`
    with advancing counts and finite center samples. Check the ratio of accepted to attempted frames.
    A recorded command alone cannot confirm output. The first GPU reading requires reuse of a slot.
-3. In `/data/vivr/ps5-vr.txt` check successful 120 Hz configuration and a 30 fps game cap. Compare
-   the 60 fps dequeue and planned repeat counts over whole seconds with successful flips. Aim for
-   60 new pairs and 60 deliberate repeats per second. Inspect QSSR input, module and output times
-   together with total block and game time. Check HUD, abrupt cuts, pause/resume, HDR and head turns.
-4. Select QSSR 40→120 in the same menu and relaunch. Check for the applied VR 40 FPS patch in
-   `/data/vivr/ps5-fg-loader.txt`, a 40 fps game cap, 120 new pairs and zero planned repeats per second.
-   Compare game speed, hand-in delays, holds, catch-ups and visual quality at the same locations.
-   The entire real-frame cycle must fit 25 ms. If it cannot, select QSSR 30→60 and relaunch.
+3. In `/data/vivr/ps5-vr.txt` look for successful half-rate setup, 60 submissions per second,
+   unique dequeues and planned holds. In `/data/vivr/ps5-worker.txt` check the QSSR inputs diagnostic.
+   Enable `/data/vivr/ps5-fg-vr-timing` before launch for the comparison.
+4. Hold render and target sizes fixed. Compare OFF, BLEND 60 and WARP 60 at the same game rate.
+   Change game rate separately. Check real frame times against 25 ms at 40 fps or 33.33 ms at 30 fps.
+   Record dropped pairs and camera motion alongside visible artifacts. The DEV.4 instability is unresolved.
 5. Check missing-module fallback, then restore STOCK and verify ordinary VR and a flat launch.
 
 If the worker reports a layout mismatch, retain its input formats, target size, packet sequence and grid

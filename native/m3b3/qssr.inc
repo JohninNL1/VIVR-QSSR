@@ -10,15 +10,21 @@
 extern "C" int sceKernelLoadStartModule(const char *, size_t, const void *, uint32_t, const void *, int *);
 extern "C" int32_t sceKernelReleaseDirectMemory(int64_t, size_t);
 
+struct QssrSwVersion
+{
+    size_t size;
+    char text[28];
+    uint32_t version;
+};
+extern "C" int sceKernelGetSystemSwVersion(QssrSwVersion *);
+
 namespace vq
 {
 constexpr const char *path = VIVR_DIR "libScePsmlMfsr2b.prx";
 constexpr const char *logfile = VIVR_DIR "ps5-worker.txt";
-constexpr unsigned iw = 1280, ih = 720, ow = 1920, oh = 1080;
-constexpr unsigned pixels = iw * ih, planes = pixels * 16 + ow * oh * 8;
+static unsigned iw, ih, ow, oh, pixels, planes, workspace;
 constexpr unsigned block = 0x40000, stride = block + 0x10000;
-constexpr unsigned workspace = planes + 256; // include the GPU proof records
-static_assert(planes % 256 == 0 && CMD_RING == 8);
+static_assert(CMD_RING == 8);
 struct Commands
 {
     uint32_t *bottom, *top, *up, *down;
@@ -43,11 +49,11 @@ static VkPipeline pipeline;
 static VkPipelineLayout layout;
 static VkDescriptorSet set;
 static uint8_t *memory;
-static bool ready;
+static bool ready, sampleLayout;
 struct Pass
 {
     uint32_t words[128];
-    uint32_t *binding[5];
+    uint32_t *binding[4];
     unsigned count;
 };
 struct Slot
@@ -69,12 +75,55 @@ static uint32_t *slotData(unsigned i)
     const uintptr_t base = (uintptr_t(memory + workspace) + 65535) & ~uintptr_t(65535);
     return reinterpret_cast<uint32_t *>(base + stride * i);
 }
+// Read only after the GPU completed this MOTION block. The early serial
+// distinguishes fresh QSSR data from menus, fallbacks and multi-apply frames.
+// Sampling tells us if inputs changed, not which render caused a mismatch.
+static void checkInputs(uint64_t seq)
+{
+    if (!g_fg_check_on || !g_fg_check)
+        return;
+    uint32_t *p = g_fg_check + 160u + (seq & 7u) * 80u;
+    ps5vk_flush_cpu_cache(p, 80u * 4u);
+    static unsigned blocks, usable, mismatch, duplicate, damaged, depth, motion, moving, geometry, invalid;
+    if (p[0] != uint32_t(seq))
+        return;
+    if (!p[2])
+    {
+        mismatch++;
+        duplicate += p[6] != 0;
+    }
+    else
+    {
+        usable += p[5] != 0;
+        damaged += p[5] == 0;
+        for (unsigned j = 0; j < 64; ++j)
+        {
+            const unsigned sample = p[16 + j];
+            depth += sample & 1;
+            motion += (sample >> 1) & 1;
+            geometry += (sample >> 2) & 1;
+            moving += (sample >> 3) & 1;
+            invalid += (sample >> 4) & 1;
+        }
+    }
+    if (++blocks == 30)
+    {
+        flog(logfile, "QSSR inputs: block %llu early frame %u, early usable %u damaged %u unmatched %u (duplicate %u), "
+                      "late vs early %u probes, depth match %u motion match %u non-sky %u moving %u invalid %u, "
+                      "overlapping calls %llu total\n",
+             (unsigned long long)seq, p[3], usable, damaged, mismatch, duplicate, (blocks - mismatch) * 64u,
+             depth, motion, geometry, moving, invalid, (unsigned long long)__atomic_load_n(&g_mv_overlaps, __ATOMIC_RELAXED));
+        blocks = usable = mismatch = duplicate = damaged = depth = motion = moving = geometry = invalid = 0;
+    }
+}
 static bool verified()
 {
-    // SHA-256 of the owner's loader-ready Longshot test module, 2026-12-30.
-    constexpr uint8_t expected[] = {0x1d, 0xbc, 0xd6, 0x9a, 0x92, 0xd6, 0x04, 0xa6, 0x32, 0xd6, 0xf0,
-                                    0xcf, 0xa0, 0x5f, 0x00, 0xb6, 0xe8, 0x0f, 0xf9, 0x28, 0x88, 0x1e,
-                                    0xfa, 0x02, 0x55, 0x60, 0xee, 0x02, 0xf7, 0x04, 0xd0, 0x6c};
+    // Verified plaintext packages only. The VI variant uses the SDK pair
+    // observed in PPSA38500's process parameters on 13.60.
+    constexpr uint8_t vi[] = {0x76, 0xee, 0x9f, 0x5e, 0xb8, 0x82, 0x64, 0x61, 0x83, 0x73, 0x4c,
+                              0xd4, 0xe3, 0xda, 0xcf, 0xbc, 0xbf, 0x16, 0xba, 0x3f, 0x4d, 0x8c,
+                              0x94, 0x65, 0x23, 0x6d, 0x8b, 0x78, 0xfa, 0x73, 0x38, 0xbb};
+
     const int fd = open(path, O_RDONLY);
     if (fd < 0)
         return false;
@@ -90,38 +139,39 @@ static bool verified()
     uint8_t extra;
     const bool exact = off == bytes.size() && read(fd, &extra, 1) == 0;
     close(fd);
-    return exact && !memcmp(ps5::crypto::sha256(bytes).data(), expected, sizeof(expected));
+    if (!exact)
+        return false;
+    const auto digest = ps5::crypto::sha256(bytes);
+    const bool title = !memcmp(digest.data(), vi, sizeof(vi));
+    if (!title)
+        return false;
+    flog(logfile, "QSSR: verified VI SDK module at %s\n", path);
+    return true;
 }
 
 static bool makePipeline(VkDevice dev, VkBuffer storage)
 {
-    const VkDescriptorType tex = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, image = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                           buf = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    VkDescriptorSetLayoutBinding bindings[6] = {};
-    for (unsigned i = 0; i < 6; ++i)
-        bindings[i] = {i,
-                       i < 3    ? tex
-                       : i == 3 ? image
-                       : i == 4 ? sampled
-                                : buf,
-                       1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    const VkDescriptorType tex = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, buf = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    VkDescriptorSetLayoutBinding bindings[7] = {};
+    for (unsigned i = 0; i < 7; ++i)
+        bindings[i] = {i, i < 4 ? tex : buf, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    di.bindingCount = 6;
+    di.bindingCount = 7;
     di.pBindings = bindings;
     VkDescriptorSetLayout dsl{};
     if (vkCreateDescriptorSetLayout(dev, &di, nullptr, &dsl))
         return false;
-    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 8};
+    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 20};
     VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     li.setLayoutCount = li.pushConstantRangeCount = 1;
     li.pSetLayouts = &dsl;
     li.pPushConstantRanges = &range;
     if (vkCreatePipelineLayout(dev, &li, nullptr, &layout))
         return false;
-    VkDescriptorPoolSize sizes[] = {{tex, 3}, {image, 1}, {sampled, 1}, {buf, 1}};
+    VkDescriptorPoolSize sizes[] = {{tex, 4}, {buf, 3}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = 1;
-    pi.poolSizeCount = 4;
+    pi.poolSizeCount = 2;
     pi.pPoolSizes = sizes;
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     if (vkCreateDescriptorPool(dev, &pi, nullptr, &ai.descriptorPool))
@@ -134,9 +184,12 @@ static bool makePipeline(VkDevice dev, VkBuffer storage)
     w.begin(set);
     for (auto v : g_mv_views)
         w.image(tex, v);
-    w.image(image, g_fg_dil);
-    w.image(sampled, g_fg_lvl[0][0], g_fg_sampler);
+    w.image(tex, g_fg_dil);
     w.buffer(storage, workspace);
+    w.buffer(g_fg_tags, FG_TAG_BYTES);
+    // The QSSR input and the MOTION snapshot run in that order on
+    // VI's graphics stream. The scatter key buffer is dead between them.
+    w.buffer(g_fg_keys, size_t(FG_RW) * FG_RH * 8u);
     w.commit(dev);
     VkShaderModuleCreateInfo si{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     si.codeSize = sizeof(g_qssr_spv);
@@ -165,9 +218,9 @@ static bool prepare(VkDevice dev)
     ai.commandBufferCount = CMD_RING * 2;
     if (vkAllocateCommandBuffers(dev, &ai, cmd))
         return false;
-    VkImageView views[]{g_mv_views[0], g_mv_views[1], g_mv_views[2], g_fg_dil, g_fg_lvl[0][0]};
-    uint32_t tags[5][8]{};
-    for (unsigned i = 0; i < 5; ++i)
+    VkImageView views[]{g_mv_views[0], g_mv_views[1], g_mv_views[2], g_fg_dil};
+    uint32_t tags[4][8]{};
+    for (unsigned i = 0; i < 4; ++i)
     {
         describe(tags[i], 256 * i, 8, 8, 0x47, 0xfac);
         ps5vk_ps5_set_raw_view(views[i], tags[i]);
@@ -180,14 +233,18 @@ static bool prepare(VkDevice dev)
             return false;
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
-        const uint32_t pc[] = {phase, index};
+        const uint32_t pc[] = {phase && g_fg_check_on ? 2u : phase, index, iw, ih, planes / 4};
         vkCmdPushConstants(c, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
-        vkCmdDispatch(c, phase ? 480 : iw / 8, phase ? 270 : ih / 8, 1);
+        vkCmdDispatch(c, phase ? 1 : (iw + 7) / 8, phase ? 1 : (ih + 7) / 8, 1);
         Table t{};
-        if (ps5vk_debug_descriptor_tables(dev, &t, 1) != 1 || !t.words || t.set || t.bytes > 4096 ||
-            t.low != uint32_t(uintptr_t(t.words)) || vkEndCommandBuffer(c))
+        const unsigned tables = ps5vk_debug_descriptor_tables(dev,&t,1);
+        const int ended = vkEndCommandBuffer(c);
+        if (tables != 1 || !t.words || t.set || t.bytes > 4096 || t.low != uint32_t(uintptr_t(t.words)) || ended)
+        {
+            flog(logfile,"QSSR: table check failed, count %u set %u bytes %zu end %d\n",tables,t.set,t.bytes,ended);
             return false;
-        for (unsigned i = 0; i < 5; ++i)
+        }
+        for (unsigned i = 0; i < 4; ++i)
         {
             for (size_t j = 0; j + 8 <= t.bytes / 4; ++j)
                 if (!memcmp(t.words + j, tags[i], 32))
@@ -196,11 +253,11 @@ static bool prepare(VkDevice dev)
                         return false;
                     pass.binding[i] = const_cast<uint32_t *>(t.words + j);
                 }
-            if (!pass.binding[i])
+            if (!pass.binding[i]) {
+                flog(logfile,"QSSR: missing binding %u in %zu table bytes, phase %u\n",i,t.bytes,phase);
                 return false;
+            }
         }
-        describe(pass.binding[4], pixels * 16, ow, oh, 0x47, 0xfac);
-        ps5vk_flush_cpu_cache(pass.binding[4], 32);
         const unsigned n = ps5vk_ps5_build_inline(c, pass.words, 128, nullptr, 0, slotData(index) + block / 4, 1);
         // Keep only the compute state, dispatch and partial flush. The native
         // pass uses its own fences, independent of the worker's later blocks.
@@ -227,6 +284,8 @@ static bool prepare(VkDevice dev)
         ok = build(cmd[i], i / 2, i % 2);
     for (auto v : views)
         ps5vk_ps5_set_raw_view(v, nullptr);
+    flog(logfile, "QSSR: preparation tables %s, input %u words, probe %u words\n", ok ? "ready" : "failed",
+         slots[0].pass[0].count, slots[0].pass[1].count);
     return ok;
 }
 
@@ -236,16 +295,34 @@ static const char *start(VmaAllocator allocator)
 {
     if (!g_vr_eye || !g_fg_ready || !g_fgc_ok || !g_cmd_ring_ok || !vr_hmd_present())
         return "missing headset, MOTION or command ring";
+    g_fg_check_on = data_flag(VR_TIMING_FLAG);
+    iw = g_vr_scene.iw;
+    ih = g_vr_scene.ih;
+    ow = g_vr_scene.ow;
+    oh = g_vr_scene.oh;
+    if (!iw || iw > FG_RW || !ih || ih > FG_RH)
+        return "motion scratch extent";
+    pixels = iw * ih;
+    planes = pixels * 16; // output goes directly to the validated scene UAV
+    // A CPU write to a new slot must not dirty a neighbour's GPU result.
+    workspace = planes + 64u * CMD_RING;
+    if (pixels % 64 || planes % 256)
+        return "unaligned plane size";
     if (!verified())
-        return "missing or different Longshot module";
+        return "missing or different QSSR module";
+    QssrSwVersion sw{};
+    sw.size = sizeof(sw);
+    const int swrc = sceKernelGetSystemSwVersion(&sw);
+    flog(logfile, "QSSR: system version %#x rc %#x, scene %ux%u to %ux%u\n", sw.version, swrc, iw, ih, ow, oh);
     int status = 0;
     const int handle = sceKernelLoadStartModule(path, 0, nullptr, 0, nullptr, &status);
     vr_module_info info{};
     info.size = sizeof(info);
-    if (handle < 0 || sceKernelGetModuleInfo(handle, &info) || !info.nseg || !info.seg[0].addr ||
-        info.seg[0].size < 0x150)
+    const int irc = handle < 0 ? -1 : sceKernelGetModuleInfo(handle, &info);
+    flog(logfile, "QSSR: module handle %#x status %#x info %#x name %.64s segments %u text %#x\n", handle, status, irc,
+         info.name, info.nseg, info.seg[0].size);
+    if (handle < 0 || status < 0 || irc || !info.nseg || !info.seg[0].addr || info.seg[0].size < 0x150)
     {
-        flog(logfile, "QSSR: module handle %#x status %#x\n", handle, status);
         return "load or module info failed";
     }
     const uintptr_t base = info.seg[0].addr;
@@ -264,7 +341,7 @@ static const char *start(VmaAllocator allocator)
         rc = requirements(req, args, nullptr, nullptr);
     flog(logfile, "QSSR: init/requirements %#x, context %llu bytes, alignment %llu\n", rc, (unsigned long long)req[0],
          (unsigned long long)req[1]);
-    if (rc || !req[0] || req[0] > (64u << 20) || !req[1] || (req[1] & (req[1] - 1)))
+    if (rc || !req[0] || req[0] > (96u << 20) || !req[1] || (req[1] & (req[1] - 1)))
         return "unsupported context";
     if (vr_log_free_dmem("before QSSR") < VR_HMD2_RESERVE + req[0] + workspace + 65536 + CMD_RING * stride)
         return "keeping Hmd2 memory free";
@@ -277,6 +354,7 @@ static const char *start(VmaAllocator allocator)
     rc = create(&context, args, nullptr, nullptr);
     if (rc || !context)
     {
+        flog(logfile,"QSSR: createContext failed %#x\n",rc);
         sceKernelReleaseDirectMemory(phys, req[0]);
         return "createContext";
     }
@@ -289,9 +367,13 @@ static const char *start(VmaAllocator allocator)
     VmaAllocation alloc{};
     VmaAllocationInfo map{};
     VkBuffer storage{};
-    if (vmaCreateBuffer(allocator, &bi, &aci, &storage, &alloc, &map) == VK_SUCCESS && map.pMappedData &&
-        !(uintptr_t(map.pMappedData) & 255) && !(uintptr_t(map.pMappedData) >> 48) &&
-        makePipeline(g_vkdevice, storage) && vr_log_free_dmem("after QSSR") >= VR_HMD2_RESERVE)
+    const VkResult allocated = vmaCreateBuffer(allocator, &bi, &aci, &storage, &alloc, &map);
+    const bool mappedOK = allocated == VK_SUCCESS && map.pMappedData && !(uintptr_t(map.pMappedData) & 255) &&
+                          !(uintptr_t(map.pMappedData) >> 48);
+    const bool pipelineOK = mappedOK && makePipeline(g_vkdevice, storage);
+    flog(logfile, "QSSR: createContext %#x, planes %u, allocation %d, mapping %d, pipeline %d\n", rc, planes,
+         int(allocated), int(mappedOK), int(pipelineOK));
+    if (pipelineOK && vr_log_free_dmem("after QSSR") >= VR_HMD2_RESERVE)
     {
         memory = static_cast<uint8_t *>(map.pMappedData);
         memset(memory + planes, 0, workspace - planes);
@@ -312,9 +394,16 @@ static void boot(void *arg)
     lsfg_heap_scope(1);
     const char *reason = start(*static_cast<VmaAllocator *>(arg));
     lsfg_heap_scope(-1);
+    if (reason)
+    {
+        __atomic_store_n(&g_vr_q_status, VR_Q_TAA, __ATOMIC_RELEASE);
+        if (iw && g_mv_orig == MV_APPLY_ORIG)
+            __atomic_store_n(&sampleLayout, true, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&g_fg_early_ready, !reason, __ATOMIC_RELEASE);
     __atomic_store_n(&ready, !reason, __ATOMIC_RELEASE);
     flog(logfile, "QSSR: %s (%s)\n", !reason ? "ready" : "using game TAA",
-         reason ? reason : "native scene 1280x720 to 1920x1080, 4K scene target");
+         reason ? reason : "native scene to game UAV");
 }
 
 // Linear, single-mip, uncompressed GFX10 descriptors. Widths are
@@ -363,6 +452,7 @@ static dcbp_head *renderHead()
     return reinterpret_cast<dcbp_head *>(ctx + 0x12610);
 }
 
+static uint64_t calls, accepted, completed, lastCut, lastTime, misses;
 struct Target
 {
     dcbp_head *cb;
@@ -378,7 +468,16 @@ static bool capture(Target &t, uint64_t self)
     t.before = *t.cb;
     const auto resource = field(mv_ld(self, 0x58), 8), uav = mv_ld(self, 0x60);
     t.extra = *(const uint8_t *)(self + 0x98) == 1;
-    if (!resource || field(uav, 8) != resource || !view(uav, t.uav) || !view(field(resource, 0x28), t.srv))
+    const auto owner = field(uav, 8);
+    const bool haveUav = view(uav, t.uav);
+    const bool haveSrv = view(field(resource, 0x28), t.srv);
+    if (calls == 0)
+        flog(logfile, "QSSR: output resource %#llx, UAV owner %#llx, views %d/%d\n", (unsigned long long)resource,
+             (unsigned long long)owner, int(haveUav), int(haveSrv));
+    if (calls == 0)
+        flog(logfile, "QSSR: output descriptor %08x %08x %08x %08x %08x %08x %08x %08x\n", t.uav[0], t.uav[1], t.uav[2],
+             t.uav[3], t.uav[4], t.uav[5], t.uav[6], t.uav[7]);
+    if (!resource || owner != resource || !haveUav || !haveSrv)
         return false;
     if (t.extra)
     {
@@ -387,7 +486,7 @@ static bool capture(Target &t, uint64_t self)
         if (src && src != resource)
             return false;
     }
-    return surfaces(g_mv_words, t.uav, t.srv);
+    return surfaces(g_mv_words, t.uav, t.srv, iw, ih, ow, oh);
 }
 
 // VIVR's ps5vk release/wait, private to the slot. The final marker
@@ -407,10 +506,8 @@ static void stamp(uint32_t *&p, uintptr_t a)
     p += 8;
 }
 
-static uint64_t calls, accepted, completed, lastCut, lastTime;
 static bool previous, stopped;
-static uint32_t busy;
-static const char *reconstruct(const Target &t, uint64_t self)
+static const char *reconstruct(const Target &t, uint64_t self, bool draw)
 {
     auto &cb = *t.cb;
     const auto begin = uintptr_t(t.before.up), end = uintptr_t(cb.up), limit = uintptr_t(cb.down);
@@ -420,7 +517,8 @@ static const char *reconstruct(const Target &t, uint64_t self)
         return "apply crossed a segment or command span unavailable";
     const unsigned n = unsigned((end - begin) / 4);
     Plan r;
-    if (!plan(t.before.up, n, t.extra, r))
+    const bool recognized = plan(t.before.up, n, t.extra, r, iw, ih, ow, oh);
+    if (!recognized || !calls)
     {
         if (calls % 900 == 0)
         {
@@ -437,18 +535,21 @@ static const char *reconstruct(const Target &t, uint64_t self)
                     at += snprintf(text + at, sizeof(text) - at, " %ux%u", t.before.up[i + 1], t.before.up[i + 2]);
                 }
                 else
-                    at += snprintf(text + at, sizeof(text) - at, " %02x", code);
+                    at += snprintf(text + at, sizeof(text) - at, " %02x/%u", code, k);
                 i += k;
             }
             flog(logfile, "QSSR: apply layout %u words, first packets (%u grids seen):%s\n", n, passes, text);
         }
-        return "unrecognized apply dispatches";
+        if (!recognized)
+            return "unrecognized apply dispatches";
     }
+    if (!draw)
+        return "stock layout matched, QSSR unavailable";
     const unsigned index = unsigned(accepted % CMD_RING);
     Slot &s = slots[index];
     uint32_t *cmd = slotData(index);
     uint64_t *sync = reinterpret_cast<uint64_t *>(cmd + block / 4);
-    uint32_t *proof = reinterpret_cast<uint32_t *>(memory + planes) + 4 * index;
+    uint32_t *proof = reinterpret_cast<uint32_t *>(memory + planes) + 16 * index;
     if (s.busy)
     {
         ps5vk_flush_cpu_cache(sync, 64);
@@ -460,18 +561,19 @@ static const char *reconstruct(const Target &t, uint64_t self)
         if (proof[0] != 1 || !__builtin_isfinite(rgb[0]) || !__builtin_isfinite(rgb[1]) || !__builtin_isfinite(rgb[2]))
         {
             stopped = true;
-            return "conversion did not produce a finite scene sample";
+            return "no finite sample from the resolved scene target";
         }
         ++completed;
+        __atomic_store_n(&g_vr_q_status, VR_Q_ACTIVE, __ATOMIC_RELEASE);
         if (completed == 1 || completed % 900 == 0 || (g_vr_timing_on && completed % 30 == 0))
-            flog(logfile, "QSSR: GPU completed %llu, linear %.4f %.4f %.4f, input %.3f module %.3f output %.3f ms\n",
+            flog(logfile, "QSSR: GPU completed %llu, linear %.4f %.4f %.4f, input %.3f module %.3f readback %.3f ms\n",
                  (unsigned long long)completed, double(rgb[0]), double(rgb[1]), double(rgb[2]),
                  double(sync[2] - sync[1]) * 1e-5, double(sync[3] - sync[2]) * 1e-5, double(sync[4] - sync[3]) * 1e-5);
         s.busy = false;
     }
 
     alignas(64) uint32_t desc[4][16]{};
-    describe(desc[0], pixels * 16, ow, oh, 0x47, 0xfac);
+    memcpy(desc[0], t.uav, sizeof(t.uav));
     describe(desc[1], 0, iw, ih, 0x47, 0xfac);
     describe(desc[2], pixels * 8, iw, ih, 0x1d, 0x22c);
     describe(desc[3], pixels * 12, iw, ih, 0x16, 0x204);
@@ -492,7 +594,11 @@ static const char *reconstruct(const Target &t, uint64_t self)
     const uint64_t now = sceKernelGetProcessTime();
     p.reset = !previous || g_mv_cuts != lastCut || now - lastTime > 200000;
     memset(cmd, 0, block + 64);
+    // Ownership follows the game's flip, not the number of QSSR
+    // dispatches. A skipped resolve must never shift the ring by one.
     memset(proof, 0, 16);
+    proof[1] = uint32_t(__atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE) + 1);
+    proof[3] = p.reset;
     ps5vk_flush_cpu_cache(proof, 16);
     Commands c{cmd, cmd + block / 4, cmd, cmd + block / 4};
     const int rc = dispatch(context, &c, &p);
@@ -513,7 +619,7 @@ static const char *reconstruct(const Target &t, uint64_t self)
     {
         for (unsigned i = 0; i < 4; ++i)
         {
-            memcpy(pass.binding[i], i == 3 ? t.uav : g_mv_words[i], 32);
+            memcpy(pass.binding[i], i == 3 ? t.srv : g_mv_words[i], 32);
             ps5vk_flush_cpu_cache(pass.binding[i], 32);
         }
     }
@@ -542,7 +648,7 @@ static const char *reconstruct(const Target &t, uint64_t self)
     uint32_t *ext = sceAgcCbNop(t.cb, need);
     if (ext != reinterpret_cast<uint32_t *>(end) || cb.bottom != t.before.bottom ||
         (cb.up != ext + need && cb.up != ext + need + 1) ||
-        !replace(t.before.up, n, t.extra, work, length, ext, unsigned(cb.up - ext)))
+        !replace(t.before.up, n, t.extra, work, length, ext, unsigned(cb.up - ext), iw, ih, ow, oh))
         return "non-contiguous reservation";
     s.busy = true;
     lastTime = now;
@@ -560,7 +666,11 @@ static const char *reconstruct(const Target &t, uint64_t self)
 static uint64_t apply(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
 {
     const auto game = reinterpret_cast<mv_fn6_t>(g_mv_orig);
-    if (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE) || __atomic_exchange_n(&busy, 1u, __ATOMIC_ACQUIRE))
+    // If initialization failed, inspect one untouched apply to distinguish
+    // loader failures from an incompatible game layout. Never dispatch then.
+    const bool running = __atomic_load_n(&ready, __ATOMIC_ACQUIRE);
+    if (!running && (!__atomic_load_n(&sampleLayout, __ATOMIC_ACQUIRE) || !vr_active() || g_dcbp_state ||
+                     !__atomic_exchange_n(&sampleLayout, false, __ATOMIC_ACQ_REL)))
         return game(a, b, c, d, e, f);
     Target target{};
     const bool active = !stopped && vr_active() && sceAgcCbNop && !g_dcbp_state;
@@ -576,18 +686,32 @@ static uint64_t apply(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e
         c = uintptr_t(fallback);
     }
     const uint64_t result = game(a, b, c, d, e, f);
-    const char *why = valid ? reconstruct(target, b) : "texture contract or command buffer unavailable";
+    const char *why = valid ? reconstruct(target, b, running) : "texture contract or command buffer unavailable";
+    if (!valid && active && target.cb && calls == 0)
+        flog(logfile, "QSSR: independent layout check: %s\n", reconstruct(target, b, false));
     previous = valid && !why;
-    if (active && (++calls == 1 || calls % 900 == 0 || (why && stopped)))
+    // Keep the frame check armed after a terminal failure. A new
+    // unverified frame must not use a late HDR vector field.
+    if (active)
+    {
+        ++calls;
+        misses = why ? misses + 1 : 0;
+        if (stopped || misses >= 60)
+            __atomic_store_n(&g_vr_q_status, VR_Q_TAA, __ATOMIC_RELEASE);
+    }
+    if (active && (calls == 1 || calls % 900 == 0 || misses == 60 || (why && stopped)))
     {
         const auto *out = target.uav;
+        if (why)
+            flog(logfile, "QSSR: view check cb=%d uav=%08x %08x %08x %08x %08x %08x srv=%08x %08x %08x %08x\n",
+                 target.cb != nullptr, out[0], out[1], out[2], out[3], out[4], out[5], target.srv[0], target.srv[1],
+                 target.srv[2], target.srv[3]);
         flog(logfile, "QSSR: apply %llu, accepted %llu, %s, input formats %x/%x/%x, output %ux%u format %x, extra %d\n",
              (unsigned long long)calls, (unsigned long long)accepted, why ? why : "native",
              (g_mv_words[0][1] >> 20) & 511, (g_mv_words[1][1] >> 20) & 511, (g_mv_words[2][1] >> 20) & 511,
              ((out[1] >> 30) | ((out[2] & 0x3fff) << 2)) + 1, ((out[2] >> 14) & 0x3fff) + 1, (out[1] >> 20) & 511,
              int(target.extra));
     }
-    __atomic_store_n(&busy, 0u, __ATOMIC_RELEASE);
     return result;
 }
 } // namespace vq

@@ -57,7 +57,8 @@ layout(push_constant) uniform PC
     uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bit 4: the window's
                   // turned edges; bit 5: edge-guided depth; bit 6 (phase 0): UI over the world in front (ui_disparity);
                   // bit 7 (phases 1, 3): the UI tinted green (a check of what ui_disparity counts as UI); bits 16-31:
-                  // the pair's tag, which its marks carry
+                  // the pair's tag, which its marks carry. Bit 8: 1440p intermediate, bit 9: DIRECT,
+                  // bit 10: DIRECT's second motion-key plane.
     float tw;     // the window's half-width tangent (16:9)
     float out_l, in_l, out_r, in_r, top, bottom; // the headset's tangents per eye: temple, nose, up, down
     float rot[9]; // the head's frame to the window's, rows (x right, y up, -z ahead)
@@ -88,7 +89,18 @@ uint black_px() { return (pc.flags & 4u) != 0u ? 0xc0000000u : 0xff000000u; }
 layout(set = 0, binding = 0) uniform sampler2D src;                 // the frame, 3840x2176 tiled
 layout(set = 0, binding = 1, rgba16f) uniform readonly image2D dep; // .z = reversed-Z depth, .w = valid
 layout(std430, set = 0, binding = 2) writeonly buffer Eye { uint w[]; } eye;
+#ifdef VR_DIRECT
+// Same 64 bytes as mvfg_classic pass 7. The previous and current frame
+// views are fixed by the ring index at recording, never by display time.
+layout(std430, set = 0, binding = 3) readonly buffer Tags {
+    uint tag[4]; vec4 q_ab; vec4 q_prev; vec2 tan_; uint head; uint seq;
+} tags;
+layout(set = 0, binding = 11) uniform sampler2D previous;
+layout(std430, set = 0, binding = 12) readonly buffer Keys { uint k[]; } keys;
+layout(std430, set = 0, binding = 13) readonly buffer Snap { uvec2 px[]; } snap;
+#else
 layout(std430, set = 0, binding = 3) readonly buffer Tags { uint tag[4]; } tags;
+#endif
 layout(std430, set = 0, binding = 4) buffer Land { uint v[]; } land; // phase 0's marks: 2 x eye_w x eye_h, the pair's
                                                                       // tag << 16 | disparity in 1/128 eye px
 layout(set = 0, binding = 5, r32f) uniform readonly image2D stabz;
@@ -341,16 +353,122 @@ float eye_share(int e)
 // HDR output: the frame image holds the game's packed 2:10:10:10 words in its R8G8B8A8 bytes (mvfg.inc), which a
 // sampler would read as rainbow colours. The bytes go back into the word and its three 10-bit channels come out.
 // Filtering packed bytes would be garbage, so the 2:1 downsample's bilinear sample is four unpacked texels.
-vec4 fetch(ivec2 p)
+vec4 decode_frame(vec4 b)
 {
-    const ivec2 q = clamp(p, ivec2(0), ivec2(int(SRC_W) - 1, int(SRC_H) - 1));
-    const vec4 b = texelFetch(src, q, 0);
     if ((pc.flags & 1u) == 0u)
         return b;
     const uvec4 u = uvec4(b * 255.0 + 0.5);
     const uint w = u.r | (u.g << 8u) | (u.b << 16u) | (u.a << 24u);
     return vec4(float(w & 1023u), float((w >> 10u) & 1023u), float((w >> 20u) & 1023u), float(w >> 30u) * 341.0) / 1023.0;
 }
+vec4 fetch(ivec2 p)
+{
+    ivec2 q = clamp(p, ivec2(0), ivec2(int(SRC_W) - 1, int(SRC_H) - 1));
+#ifdef VR_COMPACT
+    if ((pc.phase & 256u) != 0u)
+        q = ivec2((vec2(q) + 0.5) * (2.0 / 3.0));
+#endif
+    return decode_frame(texelFetch(src, q, 0));
+}
+
+#if defined(VR_DIRECT) || defined(VR_COMPACT)
+// Never filter packed HDR bytes or read the unused backing rows/columns.
+vec4 sample_rect(sampler2D img, vec2 q, ivec2 size)
+{
+    const ivec2 hi = size - 1;
+    q = clamp(q, vec2(0.5), vec2(size) - 0.5);
+    if ((pc.flags & 1u) == 0u)
+        return textureLod(img, q / vec2(textureSize(img, 0)), 0.0);
+    const vec2 g = q - 0.5;
+    const ivec2 a = ivec2(g), b = min(a + 1, hi);
+    const vec2 f = fract(g);
+    return mix(mix(decode_frame(texelFetch(img, a, 0)), decode_frame(texelFetch(img, ivec2(b.x, a.y), 0)), f.x),
+               mix(decode_frame(texelFetch(img, ivec2(a.x, b.y), 0)), decode_frame(texelFetch(img, b, 0)), f.x), f.y);
+}
+#endif
+
+#ifdef VR_DIRECT
+// Motion already excludes the camera's head rotation. Map rays back to
+// the previous view once, in the same coordinate system as classic prep.
+vec2 head_map(vec4 rot, vec2 q, vec2 size)
+{
+    vec3 v = vec3((2.0 * q / size - 1.0) * vec2(1.0, -1.0) * tags.tan_, -1.0);
+    vec3 d = v + 2.0 * cross(rot.xyz, cross(rot.xyz, v) + rot.w * v);
+    if (d.z > -1e-3)
+        return vec2(-1e4);
+    return (d.xy / (-d.z) / tags.tan_ * vec2(1.0, -1.0) + 1.0) * 0.5 * size;
+}
+float distance_m(float d) { return d > 0.0 ? pc.near_z / d : 1e5; }
+uint motion_index(ivec2 p) { return uint(p.y) * 2560u + uint(p.x); }
+
+// At the eye's selected surface, resolve time and disparity together.
+// One temporal sample per visible eye pixel or foveated 2x2 block.
+// The 2560x1440 strides belong to the maximum-size motion buffers.
+vec4 direct_color(vec2 q, bool hud_box, bool map_up)
+{
+    const ivec2 size = ivec2(SRC_W, SRC_H);
+    const uint rn = 2560u * 1440u, cut = 0x40000000u;
+    const uint a = (pc.seq - 1u) % 3u, b = pc.seq % 3u;
+    const bool turn = (tags.head & 4u) != 0u;
+    const float t = pc.tg;
+    if (tags.seq != pc.seq || tags.tag[b] != pc.seq || tags.tag[a] == ((pc.seq - 1u) | 0xc0000000u))
+        return sample_rect(src, q, size);
+    if (hud_box || (tags.tag[a] & ~cut) != pc.seq - 1u)
+        return t < 0.5 && (hud_box || !turn) ? sample_rect(previous, q, size) : sample_rect(src, q, size);
+
+    const ivec2 r = texel_at(q);
+    const vec4 field = imageLoad(dep, r);
+    const vec2 motion = field.xy * vec2(pc.sx, pc.sy);
+    vec2 qa = q + t * motion;
+    if (turn)
+        qa = head_map(tags.q_ab, qa, vec2(size));
+    const vec2 qb = q - (1.0 - t) * motion;
+    const bool in_a = all(greaterThanEqual(qa, vec2(0))) && all(lessThan(qa, vec2(size)));
+    const bool in_b = all(greaterThanEqual(qb, vec2(0))) && all(lessThan(qb, vec2(size)));
+    const ivec2 ra = texel_at(qa);
+    const uvec2 sa = snap.px[a * rn + motion_index(ra)];
+    const float za = distance_m(uintBitsToFloat(sa.y));
+    const bool hole = keys.k[((pc.phase >> 10u) & 1u) * rn + motion_index(r)] == 0u;
+    float wa = 1.0 - t;
+    if (!in_a || !in_b)
+        wa = in_a ? 1.0 : 0.0;
+    else if (hole)
+    {
+        const float zb = distance_m(uintBitsToFloat(snap.px[b * rn + motion_index(texel_at(qb))].y));
+        wa = za >= zb * 0.96 - 0.03 ? 1.0 : 0.0;
+    }
+    else
+    {
+        const float zp = distance_m(field.z);
+        vec2 ma = unpackHalf2x16(sa.x);
+        if (turn)
+        {
+            const vec2 ca = vec2(ra) + 0.5;
+            ma = head_map(vec4(-tags.q_prev.xyz, tags.q_prev.w), ca + ma, vec2(pc.rw, pc.rh)) - ca;
+        }
+        const float speed = max(length(field.xy), length(ma));
+        if (za <= zp * 0.985 - 0.02 || za >= zp * 1.35 + 2.0 ||
+            (za < zp * 1.05 + 0.30 && speed > 3.0 && length(ma - field.xy) > max(3.5, 0.45 * speed)))
+            wa = 0.0;
+    }
+    if (map_up)
+    {
+        bool pa = on_minimap(qa), pb = on_minimap(qb);
+        if (pa && pb)
+            return t < 0.5 ? sample_rect(previous, q, size) : sample_rect(src, q, size);
+        if (pa != pb)
+            wa = pa ? 0.0 : 1.0;
+    }
+    if ((tags.head & 32u) != 0u)
+    {
+        if (in_a && (!map_up || !on_minimap(qa)) && (!in_b || (map_up && on_minimap(qb)) || (hole && wa >= 0.5)))
+            return sample_rect(previous, qa, size);
+        return sample_rect(src, in_b ? qb : q, size);
+    }
+    return mix(sample_rect(src, qb, size), sample_rect(previous, qa, size), wa);
+}
+#endif
+
 // phase 1: the disparity of the frame at 4K position q, from phase 0's map. Without pc.phase bit 5: the nearest depth
 // texel's. With it (vr.inc VR_EDGE_GUIDE_FLAG): a depth texel covers sx x sy 4K pixels (2.86 at PSSR's
 // 1344x756, 1.67 at 1296p), and the nearest texel's disparity put every outline on that grid - the eye images showed
@@ -390,6 +508,10 @@ float disparity(vec2 q)
 // the frame at 4K position q, bilinear (the packed 10-bit words unpacked first)
 vec4 frame_at(vec2 q)
 {
+#ifdef VR_COMPACT
+    if ((pc.phase & 256u) != 0u)
+        return sample_rect(src, q * (2.0 / 3.0), ivec2(2560, 1440));
+#endif
     if ((pc.flags & 1u) == 0u)
         return textureLod(src, q / vec2(textureSize(src, 0)), 0.0);
     const vec2 g = q - 0.5;
@@ -428,6 +550,10 @@ vec4 catmull_rom(vec2 q)
 // between 0 and 1 the two mixed
 vec4 frame_fine(vec2 q, vec2 spp, float fw)
 {
+#ifdef VR_COMPACT
+    if ((pc.phase & 256u) != 0u)
+        return frame_at(q); // Catmull-Rom taps address the full 4K surface
+#endif
     if (max(spp.x, spp.y) > 1.5)
     {
         const vec2 d = 0.25 * spp;
@@ -753,6 +879,22 @@ void main()
     const vec2 spp = wfp * vec2(float(SRC_W) / (2.0 * pc.tw) / (float(ew()) / (left_t + right_t)),
                                 float(SRC_H) / (2.0 * th) / (float(eh()) / (pc.top + pc.bottom)));
     vec4 c;
+#ifdef VR_DIRECT
+    if ((pc.phase & 512u) != 0u)
+    {
+        // Use the farther edge sample for uncovered regions. Only a
+        // real frame goes through the multi-tap CAS and blur below.
+        vec2 pick = q;
+        if (hole != 0.0 && (pc.flags & 8u) != 0u)
+        {
+            const vec2 qm = q0 + (mm + hole * (hole_d + 2.0) - ex) * dv;
+            if (disparity(qm) <= hole_cut)
+                pick = qm;
+        }
+        c = direct_color(pick, hud_box, fresh && (hud & HUD_MAP) != 0u);
+    }
+    else
+#endif
     if (hole != 0.0 && (pc.flags & 8u) != 0u)
     {
         // a hole, mirrored: the farther surface's pixel as far on the open side of the edge as its own pixel lies

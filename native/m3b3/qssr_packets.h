@@ -57,7 +57,7 @@ struct Plan
 inline unsigned op(uint32_t h) { return h >> 30 == 2 ? 0x10 : (h >> 8) & 255; }
 inline unsigned sizeOf(uint32_t h) { return h >> 30 == 2 ? 1 : length(h); }
 inline bool shader(unsigned code) { return code == 0x63 || code == 0x76; }
-inline bool plan(const uint32_t *p, unsigned n, bool extra, Plan &r)
+inline bool plan(const uint32_t *p, unsigned n, bool extra, Plan &r, unsigned iw, unsigned ih, unsigned ow, unsigned oh)
 {
     r = {};
     if (!n || n > 0x4000)
@@ -72,8 +72,8 @@ inline bool plan(const uint32_t *p, unsigned n, bool extra, Plan &r)
         switch (code)
         {
         case 0x15:
-            if (k != 5 || (p[i] & 1u) || p[i + 1] != (passes ? 480u : 160u) || p[i + 2] != (passes ? 270u : 90u) ||
-                p[i + 3] != 1 || !setup)
+            if (k != 5 || (p[i] & 1u) || p[i + 1] != (passes ? (ow + 7) / 8 : (iw + 7) / 8) ||
+                p[i + 2] != (passes ? (oh + 7) / 8 : (ih + 7) / 8) || p[i + 3] != 1 || !setup)
                 return false;
             if (++passes == 2)
                 r.at = i;
@@ -86,6 +86,16 @@ inline bool plan(const uint32_t *p, unsigned n, bool extra, Plan &r)
             if (passes < 2)
                 r.restore += k;
             ++setup;
+            break;
+        // VI 01.002.001 on base 13.60, 2026-12-30: DMA_DATA and WAIT_REG_MEM
+        // in the untouched setup ahead of the resolve. Never relocate DMA.
+        case 0x50:
+            if (passes >= 2 || k != 7)
+                return false;
+            break;
+        case 0x3c:
+            if (k != 7)
+                return false;
             break;
         case 0x10:
         case 0x37:
@@ -128,10 +138,11 @@ inline unsigned copyPackets(uint32_t *out, const uint32_t *p, unsigned n, bool s
 }
 
 inline bool replace(uint32_t *p, unsigned n, bool extra, const uint32_t *work, unsigned words, uint32_t *extension,
-                    unsigned room)
+                    unsigned room, unsigned iw, unsigned ih, unsigned ow, unsigned oh)
 {
     Plan r;
-    if (!plan(p, n, extra, r) || !words || extension != p + n || words > room || r.restore + r.tail > room - words)
+    if (!plan(p, n, extra, r, iw, ih, ow, oh) || !words || extension != p + n || words > room ||
+        r.restore + r.tail > room - words)
         return false;
     memcpy(extension, work, words * 4);
     unsigned used = words + copyPackets(extension + words, p, r.at, true);
@@ -148,13 +159,15 @@ inline bool surface(const uint32_t *d, unsigned w, unsigned h, unsigned fmt)
            ((d[1] >> 30) | ((d[2] & 0x3fff) << 2)) == w - 1 && ((d[2] >> 14) & 0x3fff) == h - 1;
 }
 inline bool sameBase(const uint32_t *a, const uint32_t *b) { return a[0] == b[0] && ((a[1] ^ b[1]) & 255) == 0; }
-inline bool surfaces(const uint32_t in[3][8], const uint32_t *uav, const uint32_t *srv)
+inline bool surfaces(const uint32_t in[3][8], const uint32_t *uav, const uint32_t *srv, unsigned iw, unsigned ih,
+                     unsigned ow, unsigned oh)
 {
-    if (!surface(in[0], 1280, 720, 0x1d) || !surface(in[1], 1280, 720, 0x16) || !surface(in[2], 1280, 720, 0x47))
+    if (!surface(in[0], iw, ih, 0x1d) || !surface(in[1], iw, ih, 0x16) || !surface(in[2], iw, ih, 0x47))
         return false;
-    const unsigned fmt = (uav[1] >> 20) & 511;
-    if ((fmt != 0x47 && fmt != 0x24) || !surface(uav, 3840, 2160, fmt) || !surface(srv, 3840, 2160, fmt) ||
-        !sameBase(uav, srv) || ((uav[3] ^ srv[3]) & 0x01f00000) || (uav[3] & 0x000ff000u) || uav[4] || (uav[5] & 0xf0u))
+    // QSSR writes the game's native uncompressed tiled FP16 target.
+    if (!surface(uav, ow, oh, 0x47) || !surface(srv, ow, oh, 0x47) || !sameBase(uav, srv) || uav[3] != 0x91b00fac ||
+        srv[3] != uav[3] || uav[4] || srv[4] || (uav[5] & 0xf0u) || (srv[5] & 0xf0u) || uav[6] || uav[7] || srv[6] ||
+        srv[7])
         return false;
     for (unsigned i = 0; i < 3; ++i)
         if (sameBase(in[i], uav))

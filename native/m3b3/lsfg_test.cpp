@@ -2343,7 +2343,10 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
                  a_allocs, a_peak >> 10, a_live >> 10, a_full);
         }
         if (vr_profile_qssr(g_vr_profile) && !worker_run(vq::boot, &allocator, 3000))
-            flog(WORKER_LOG, "QSSR: startup job unavailable, using original ring\n");
+        {
+            __atomic_store_n(&g_vr_q_status, VR_Q_TAA, __ATOMIC_RELEASE);
+            flog(WORKER_LOG, "QSSR: startup job unavailable, using game TAA\n");
+        }
         vr_start(); /* the PSVR2 output (vr.inc), idle until /data/vivr/ps5-fg-vr */
 #endif
         startup_stamp("VR set up (eye buffers, output thread)");

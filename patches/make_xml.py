@@ -227,10 +227,13 @@ fov_vr70 = [(0x0936a300, "00" * 192, "4883ec08e837ceb0f74883c408488b05e4dc850548
 # render resolution: TAA2U::Update (0x66eadc0) sets the render scale (two floats at +0x90 / +0x94, of 2160p) from a
 # constant, 0.6667 (1440p) as shipped; a fixed scale goes there instead (mov dword [rdi+0x90], s; mov [rdi+0x94], s;
 # ret, into the int3 padding after it). ZiZc3 and HSgod's 1080p / 720p patches (VI-Patch), 1296p at scale 0.6.
-def render(scale):
+def render(scale, output=None):
     import struct as _s
     s = _s.pack("<f", scale).hex()
-    return [(0x066eadc0, "c4e2791805230c9903c5f8138790000000c3cccccc", "c78790000000" + s + "c78794000000" + s + "c3")]
+    # VA 0x2afc120 calls slot 11 for the scene, slot 12 for the resolved
+    # surface. They read +0x90 and +0x94 respectively, both relative to 4K.
+    out = s if output is None else _s.pack("<f", output).hex()
+    return [(0x066eadc0, "c4e2791805230c9903c5f8138790000000c3cccccc", "c78790000000" + s + "c78794000000" + out + "c3")]
 # ---- the VR set (native/one/patches.inc GP_VR_SET): on by themselves at a VR launch (the headset connected and
 # /data/vivr/ps5-fg-vr there), unless /data/vivr/ps5-fg-patch-<id>-off; each also has its own switch for every launch. Bytes as
 # published in the PS Patch System's XML (the console's xml_prospero file, 2026-12-11), their authors credited below.
@@ -335,7 +338,15 @@ variants = [
   ("Script tick (Fly like Superman)", "Lets the mod run its per-frame code on the game's script threads (through the PLAYER_PED_ID native), which the in-game menu's Fly like Superman needs. On its own it changes nothing. Applied by itself at every launch.", "nayr", script_tick()),
   ("VR 40 FPS (headset paced)", "VIVR QSSR 40 only. The headset paces the game at 40 fps. Leave other FPS patches off.", "ZiZc3, Criminal, HSgod (VI-Patch)", vr40),
   ("VR 40 FPS (forced 120 Hz TV)", "VI-Patch 40 FPS with the three-vblank TV lock. Requires forced 120 Hz TV output. Leave other FPS patches off.", "ZiZc3, Criminal, HSgod (VI-Patch)", vr40_tv),
+  ("QSSR 1116p to 1440p", "VIVR VR only. Render 1984x1116 and resolve to the 2560x1440 scene target before post effects.", "VIVR QSSR, based on ZiZc3 and HSgod", render(1116/2160, 1440/2160)),
+  ("QSSR 720p to 1080p", "VIVR VR only. Render 1280x720 and resolve to the 1920x1080 scene target before post effects.", "VIVR QSSR, based on ZiZc3 and HSgod", render(720/2160, 1080/2160)),
+  ("QSSR 900p to 1440p", "VIVR VR only. Render 1600x900 and resolve to the 2560x1440 scene target before post effects.", "VIVR QSSR, based on ZiZc3 and HSgod", render(900/2160, 1440/2160)),
+  ("QSSR 720p to 1440p", "VIVR VR only. Render 1280x720 and resolve to 2560x1440 before post effects.", "VIVR QSSR, based on ZiZc3 and HSgod", render(720/2160, 1440/2160)),
+  ("QSSR 900p to 1080p", "VIVR VR only. Render 1600x900 and resolve to 1920x1080 before post effects.", "VIVR QSSR, based on ZiZc3 and HSgod", render(900/2160, 1080/2160)),
 ]
+# Keep the compatibility patch that disables PSSR. Exclude the Pro renderer and presets.
+variants = [entry for entry in variants if entry[3] is pssr_off or not
+            entry[0].startswith(("PSSR ", "PS5 preset with PSSR", "VR Pro:", "Ray-traced sun shadows (PS5 Pro"))]
 ok = True
 for name, note, author, lines in variants:
     for addr, o, n in lines:
@@ -360,7 +371,9 @@ print("wrote", OUT)
 # optional 3rd argument: the same patches as a C table for the one payload, which applies the ones switched on
 # (/data/vivr/ps5-fg-patch-<id>, the in-game menu's "Game patches" page) at launch - no PS Patch System needed
 if len(sys.argv) > 3:
-    ids = {"VR 40 FPS (headset": "fps-vr40", "VR 40 FPS (forced": "fps-vr40-tv",
+    ids = {"QSSR 900p to 1080p": "res-qssr-900hd", "QSSR 900p to 1440p": "res-qssr-900", "QSSR 1116p": "res-qssr-1116", "QSSR 720p to 1080p": "res-qssr-720",
+           "QSSR 720p to 1440p": "res-qssr-720x2",
+           "VR 40 FPS (headset": "fps-vr40", "VR 40 FPS (forced": "fps-vr40-tv",
            "60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off (": "pssr-off", "GPU memory": "gpumem",
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR off, Pro": "pro-mode",

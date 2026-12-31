@@ -1,23 +1,36 @@
-# VIVR settings reference
+# Base PS5 settings for v0.3.0
 
-Every setting the menu writes is a file in `/data/vivr/`; this page lists them all, with the VR patches and the
-graphics each console and preset gets. The [README](../README.md) covers install, controls and the menu. In the menu,
-a row with a red **\*** after its name applies at the next launch, and once one is set to other than its value at the
-launch, "\* Restart required" shows at the top (set back, it goes); the others apply at once (the PSSR Render
-resolution row counts only above the size the game started with).
+v0.3.0 targets firmware 13.60 and VI 01.002.001. The launcher checks firmware before arming. At Home a zero memory reading allows waiting only.
+The loader requires a confirmed base model before changing the game. Pro presets and PSSR scaling are excluded. [Installation](../README.md) covers controls and logs.
 
-## Base PS5 on firmware 13.60
+## QSSR settings
 
-**VR graphics → VR profile** applies at the next game launch with the headset connected.
-The setting is `/data/vivr/ps5-fg-vr-profile`. STOCK (absent or `0`) keeps the defaults below.
-60 FPS (`1`) and QSSR 30→60 (`2`) use stock game timing and one generated midpoint.
-Each pair is used twice. QSSR 40→120 (`3`) applies VI-Patch timing at launch, generates two
-intermediate pairs per real frame, and uses every 120 Hz headset refresh for a new pair.
-The same launcher handles all four options. No reinstall is needed when changing the row.
-Experimental profiles select the 720p scene, override saved VR refresh and game rate, and ignore
-flat FPS switches during VR. The default eye scale becomes 1.0. An explicit eye scale still takes
-precedence. Selecting STOCK restores the saved settings.
-See [QSSR setup, limits and timing](qssr.md) for the module requirement and fallback.
+Hold the touchpad for 0.6 seconds. Under **Graphics → VR profile** select QSSR, then open
+**QSSR settings**. From the TV use **Game patches → VR settings → VR graphics**.
+An asterisk means a change takes effect on the next launch. Close the menu to save.
+
+| Control | Console file | Values |
+| --- | --- | --- |
+| VR profile and Game FPS | `/data/vivr/ps5-fg-vr-profile` | STOCK (`0`), plain 60 FPS (`1`), QSSR 30 (`2`), QSSR 40 (absent or `3`) |
+| Frame generation | `/data/vivr/ps5-fg-vr-qssr-gen` | OFF (`0`), BLEND 60 (absent or `1`), experimental WARP 60 (`2`) |
+| Render resolution | `/data/vivr/ps5-fg-vr-qssr-render` | AUTO (absent or `0`), `720`, `900` or `1116` |
+| QSSR target | `/data/vivr/ps5-fg-vr-qssr-target` | `1080` or `1440` (default) |
+| Stereo path | `/data/vivr/ps5-fg-vr-qssr-fg` | 4K (`0`), 1440P (absent or `1`), DIRECT (`2`). Available for 40 game fps with generation on and 720p → 1440p. |
+
+On a fresh VR install or after **Reset to defaults**, QSSR 40→60 uses BLEND 60, AUTO 720p input,
+1440p target and the 1440P intermediate. Explicit settings survive upgrades. Select STOCK
+to keep the original scheduler. A missing profile file now selects QSSR 40.
+
+With generation off, the game and new stereo pairs run at the selected 30 or 40 fps.
+With either interpolation method the target is 60 new pairs per second. The menu displays
+REAL for the game rate and PAIRS for the unique stereo pairs dequeued each second.
+The panel refresh is separate. Hmd2 runs in half-rate mode with 60 submission slots.
+
+AUTO selects 720p at 40 game fps. At 30 it selects 1116p for 1440p output and 900p for 1080p.
+Choosing 1116p sets the target to 1440p. Choosing 1080p with 1116p selected lowers the input to 900p.
+If files conflict, 1116p takes priority. The DEV.5 combined `/data/vivr/ps5-fg-vr-qssr-res`
+setting is ignored, so older 900p tests cannot silently override AUTO.
+These settings apply across QSSR profiles. See [the launch and timing guide](qssr.md).
 
 ## VR patches applied at a VR launch
 
@@ -27,67 +40,19 @@ the game plays as usual. Your own selections are left alone: a patch you switche
 and a VR patch with an entry switched on in the PS Patch System at the same place is left to that entry. The payload's
 log (`/data/vivr/ps5-fg-loader.txt`) has a `launch:` line saying VR or flat and why, and lists the VR patches it applied.
 
-In the headset, the menu's **VR graphics** page (Preset, Upscaler, Render resolution, Pro settings, draw distance,
-Volumetrics, GPU headroom, Reset to defaults) and **VR settings** page (what this launch was, First person, Prone, Bike
-Clear picture, Exposure, Heat haze) set the VR set's groups to AUTO (on at a VR launch; Volumetrics' LOW: off on a PS5
-Pro, on on a base PS5; GPU headroom: off only under the Pro graphics tier) or OFF, from the next launch; Volumetrics (NORMAL / LOW) and GPU
-headroom also have ON. Without the headset, Game patches > VR settings has the same rows, VR graphics behind its own
-row. OFF writes `/data/vivr/ps5-fg-patch-<id>-off` for each patch of the group, ON `/data/vivr/ps5-fg-patch-<id>-on`;
-`/data/vivr/ps5-fg-patch-<id>` switches one on at every launch.
+Under **VR graphics** you can change draw distance, volumetrics and GPU headroom.
+VR settings includes comfort and game effects. AUTO uses the base PS5 settings.
 
 | Row | Patches (ids) | Author |
 |---|---|---|
-| Upscaler + Render resolution | **Upscaler** (PS5 Pro; a change applies at the next launch): TAA (the game's own) or PSSR; the **Render resolution** row below it lists that upscaler's sizes. TAA: AUTO (1116p on a base PS5: at exactly 1080p the game puts its HUD target on the motion vectors' memory while the HUD is up, which shows as blocks in the generated frames; on a PS5 Pro AUTO is PSSR 45 %, and picking TAA there starts at 1296P), 1440P (the game's own), 1368P, 1344P, 1296P, 1116P, 1080P, 720P; at the next launch. PSSR: 35% / 40% / 45% / 52% / 60% (PS5 Pro; **45 % is a Pro's default**: no head-turn hitches there, where 52 % had them, `docs/vr-tests.md`. PSSR kept, 3840x2160 times the scale rendered (35 %: 1344x756, 52 %: 1984x1116, 31/60 - not exactly 1080p, as the base PS5's 1116p; 60 %: 2304x1296, added 2026-12-07 for the EXTREME preset - its HUD layer address is found by the UI layer search, with no built-in entry) and upscaled by PSSR to 4K, with the base PS5's graphics preset, which leaves out the Pro's ray-traced shadows and lighting: with the game's own Pro preset the beach club ran the game's GPU work into ours nearly every frame (the Preset + Pro settings row below puts the Pro's back). In a PSSR launch the row switches **live** (through the game's own renderer reset, a short hitch), never above the scale the game was launched with (the row's help says which apply now): launch at 60 % to try them all. From the first live switch on, the game's heat haze is off until the next launch (Heat haze row). At the beach club 35 % cost 5.5 ms GPU wait a block, 50 % (the former top rung, 1080p) 7.1 ms (1296p in the club: 8.1). 35 %: sharper than 1296p but flatter light effects and jaggy 3D edges. HUD in view at every PSSR value, live switches included (the game's UI layer has one address a scale; off for the switch's ~2 s). **Known issue: a live switch can leave garbage in the picture**, on the TV too: for a moment (rainbow specks on shiny surfaces, a blue smog), or until the next switch (red/green blocks on car chrome and trim after 52 % → 40 %). Switch back to the value you launched at, or restart at the value you want: fresh launches are clean. Vehicles have been reported to feel too fast with PSSR; measured on the console, the game ran at real speed each time (30 frames a second at its fixed 1/30 s step, `TODO.md`). PSSR makes the game take ~1 GiB more memory, so the game's GPU heap is shrunk a further 640 MiB for the headset: `ps5-fg-pssr-shrink`): both rows are `/data/vivr/ps5-fg-vr-res` (`1440`, `1368`, ..., `35`, `40`, `45`, `52`, `60`; a saved `50` is read as `52`; absent = AUTO: PSSR 45 % on a PS5 Pro, TAA 1116p on a base PS5). At a VR launch it replaces your Graphics > Render resolution, which stays the one of a flat launch | ZiZc3 / HSgod's resolution patch; 1116p: upstream `b873742`; PSSR 35 %: upstream #164 (bsk193; NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber), PS5 preset Criminal, Raul (VI-Patch); live switching after upstream #157 (ljk1291) |
-| Preset + Pro settings | **Preset** (PS5 Pro, the VR graphics page's first row): **PERFORMANCE** = PSSR 35 % on the base PS5's preset, **BALANCED** (the default) = PSSR 45 % on it, both with RT detail LOW, **QUALITY** = PSSR 52 % with the game's own Pro preset, **EXTREME** = PSSR 60 % (2304x1296) with the game's own Pro preset - the sharpest and the heaviest: for light places such as the beach, where QUALITY left GPU time to spare; busy places stutter (owner 2026-12-07); CUSTOM when the rows below match none. **Pro settings** (with PSSR): **Pro graphics tier** ON = the game's own Pro preset (`/data/vivr/ps5-fg-vr-pro-tier`: GI, ray-traced local shadows and the rest, no PS5 preset); **RT sun shadows** OFF / LOW / PRO (`/data/vivr/ps5-fg-vr-rt-sun` `1` / `2`: tier 1, the PS5 Pro look, ~3 ms of GPU time a frame at the club; tier 2, the Pro's, ~10 ms, with its 1536 sun shadow map); **RT detail** LOW / BASE / PRO (`/data/vivr/ps5-fg-vr-bvh` absent / `2` / `3`: BVH quality 0, the PS5 preset's 2, the Pro's 3). One tier read in the game picks all of the Pro's settings together, so each row patches its setting's readers (`rt-sun`, `rt-sun-pro`, `bvh-pro` on the PS5 preset; `rt-sun-off`, `bvh-base` under the Pro tier; `bvh-low` for LOW under either); a row changed by itself makes the preset CUSTOM and changes only that setting. The Pro's other differences (GI, local RT shadows, ...) have no row of their own: they come with the tier. BVH is always the RT detail row's: GPU headroom's `bvh-low` switches don't decide it; RT sun PRO or the Pro tier wins over `shadows-1280`. Reset to defaults: BALANCED, draw distance FULL, heat haze and GPU headroom AUTO | nayr; the BVH and sun shadow map sites from HSgod's PS5 FPS unlocker |
-| Heat haze | the game's heat-wave distortion, **live**: AUTO = on until the first live PSSR switch, then off until the next launch (a switch can leave it drawn over everything beyond ~30 m until a restart); OFF; ON (for anyone it goes wrong for). `/data/vivr/ps5-fg-vr-haze` (absent = AUTO, `1` = OFF, `2` = ON); the patch that lets it switch (`haze-live`) is in at every VR launch | nayr |
+| Stock render resolution | AUTO uses 1116p. QSSR has separate settings above. | VI-Patch and VIVR |
+| Heat haze | AUTO keeps the game setting. Select OFF to disable. | VIVR |
 | First person | First person toggle, R3 + D-pad right (`fp-toggle`); First person FOV, VR 70 (`fp-fov-vr`) | ZiZc3 |
 | Clear picture | no vignette (`vignette-off`), no dark edges (`darkedges-off`), no depth of field (`dof-off`), no motion blur at all (`noblur-full`), no black wipe and blur when the phone comes out or the first-person camera otherwise cuts (`blink-off`: the game's 400 ms transition effect is never started) | ZiZc3; dark edges OverkillLabs3; blink nayr |
 | Exposure | bright and dark scenes adjust in ~0.2 s instead of ~1.5 s (`exposure-fast`); crouching no longer applies the game's stealth exposure (`SPOTMETER_stealth`: darker by day, brighter at night) (`stealth-expo-off`) | nayr |
 | Prone | stand still and double-tap Circle to lie down, again to get up (`prone`) | nayr |
-| Volumetrics | **LOW** = volumetric fog, clouds and light shafts at their lowest quality (`vol-low`); **NORMAL** = the game's own (`/data/vivr/ps5-fg-patch-vol-low-off`). AUTO: LOW at a base PS5's VR launch, NORMAL on a PS5 Pro | from HSgod's PS5 FPS unlocker |
-| GPU headroom | no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`; not with PSSR on a PS5 Pro, where the RT detail row decides), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`). AUTO: in at a VR launch, also on a PS5 Pro with the PS5 preset (PERFORMANCE, BALANCED: a cleaner distant picture than without them, owner 2026-12-06); **out under the Pro graphics tier** (QUALITY); ON puts them in there too. One of them can be left out by removing its switch (`/data/vivr/ps5-fg-patch-reflections-half-on` for full-size reflections under ON): the row (and First person, Clear picture, Exposure the same way) then shows **MIXED** and keeps the switches until a value is picked | from HSgod's PS5 FPS unlocker |
-
-## VR graphics: what each console and preset gets
-
-The defaults at a VR launch (a flat launch keeps the game's own Graphics menu). Nested settings have no row of their
-own: they come with the row above them.
-
-| Setting | Base PS5 | Pro PERFORMANCE | Pro BALANCED (default) | Pro QUALITY |
-|---|---|---|---|---|
-| **Preset** | no presets | PERFORMANCE | BALANCED | QUALITY |
-| ↳ the game's own graphics preset (nested) | the base PS5's | PS5 preset (`ps5-preset`) | PS5 preset | the game's Pro preset |
-| **Upscaler** | TAA (no PSSR) | PSSR | PSSR | PSSR |
-| **Render resolution** | AUTO = 1116p | 35 % (1344×756) | 45 % (1728×972) | 52 % (1984×1116) |
-| **Pro settings** ↳ Pro graphics tier (nested) | - | OFF | OFF | ON |
-| ↳ RT sun shadows (nested) | none | OFF | OFF | PRO (tier 2) |
-| ↳ RT detail = BVH quality (nested) | 0 (GPU headroom's `bvh-low`) | LOW (0) | LOW (0) | PRO (3) |
-| ↳ GI, ray-traced local shadows (nested, come with the tier) | off | off | off | on |
-| ↳ sun shadow map (nested) | 1280 (GPU headroom) | 1280 (GPU headroom) | 1280 (GPU headroom) | 1536 (the Pro's) |
-| **Draw distance** | FULL | FULL | FULL | FULL |
-| **Volumetrics** | AUTO = LOW | AUTO = NORMAL | AUTO = NORMAL | AUTO = NORMAL |
-| **GPU headroom** | AUTO = in | AUTO = in | AUTO = in | AUTO = out |
-| ↳ no RT shadows (nested) | in | in | in | out |
-| ↳ low BVH (nested) | in (BVH 0) | RT detail's | RT detail's | RT detail's |
-| ↳ shadow maps 1280 (nested) | in | in | in | out (the tier's own map wins) |
-| ↳ half-size reflections (nested) | in (128) | in (128) | in (128) | out |
-| **Heat haze** | AUTO | AUTO | AUTO | AUTO |
-| **Clear picture** ↳ no vignette, no dark edges, no depth of field, motion blur fully off, no camera-cut blink (nested) | all in | all in | all in | all in |
-| **Exposure** ↳ eyes adapt in 0.2 s, no stealth exposure (nested) | both in | both in | both in | both in |
-
-- A preset sets five rows: Upscaler, the PSSR scale, Pro graphics tier, RT sun shadows, RT detail. PERFORMANCE and
-  BALANCED differ only in render resolution; QUALITY patches nothing and leaves the game on its own Pro preset at 52 %.
-  **EXTREME** is QUALITY's column at PSSR 60 % (2304x1296): 1.16x the pixels each way of QUALITY, 1.35x in all; the
-  game's own flat Pro size, 2560x1440 (67 %), was judged overkill (owner 2026-12-07).
-  Changing one of the five makes the Preset row **CUSTOM**. Draw distance, Volumetrics, GPU headroom and Heat haze keep
-  their own values under every preset.
-- With PSSR on a Pro, BVH is the RT detail row's whatever GPU headroom says (`bvh-low` follows GPU headroom only with TAA
-  or on a base PS5).
-- The game's Pro tier sets nine fields together; RT sun shadows, the sun shadow map, BVH, GI and RT local shadows are
-  the known ones. [INFERENCE] QUALITY's reflection map and volumetrics are the game's own levels (not read).
-- Measured: RT sun PRO (tier 2) ~10-12.6 ms of GPU time a frame at the beach club; tier 1 with 75 % draw distance
-  ~3.3 ms; the GPU headroom group no measurable difference to head-turn hitches on a Pro (in by default with the PS5
-  preset since v0.2.0, for the distant picture). BVH 3, full-size reflections and the 1280 sun map
-  on their own: not measured.
+| Volumetrics | AUTO uses low volumetric fog, clouds and light shafts. | VI-Patch |
+| GPU headroom | Low shadows, smaller reflection maps and low BVH. | VI-Patch |
 
 Without the headset plugged in, the game launches flat: frame generation and the menu's pages are the TV's, as with VR
 off, and VR leaves the headset libraries alone until the loader sees a PS VR2 on USB (`/data/vivr/ps5-fg-vr-hmd`), so the
@@ -115,16 +80,16 @@ when frame generation loads.
 | `ps5-fg-vr-head-aim-3p` | the aim mode in third person (menu: VR aim > Aim in 3rd person). Absent (or `0`) = off (your head turns only the picture: plain head tracking); `same` = as `ps5-fg-vr-head-aim`; `2` = AIM; `6` = GUN; `7` = SMOOTH. Follows the view as you switch (R3 + D-pad Right) | absent (off) | yes |
 | `ps5-fg-vr-hud-off` | present = the HUD is not drawn again in view (menu: HUD in view OFF) | absent | yes |
 | `ps5-fg-vr-hud-pull` | how far in the HUD is drawn: the outer edges at this share of the view to the nose side, `0.3` .. `0.95` (menu NEAR `0.55`, MID `0.7`, EDGE `0.85`) | 0.55 | yes |
-| `ps5-fg-vr-edge-guide` | `1` = depth outlines follow the picture's own colour edges instead of the render's pixel grid. Costs about 0.6 ms of GPU time a frame for little: "slightly better" at 1296p, no better at PSSR 35 % | off | yes |
+| `ps5-fg-vr-edge-guide` | 1 makes depth boundaries follow colour edges. This adds work to stereo projection. | off | yes |
 | `ps5-fg-vr-ui-depth-off` | present = the game's prompts, markers and subtitles take the depth of whatever is under them, as before (menu: VR picture > UI in front OFF). By default, where the UI layer covers the picture (and 16 4K px around it, so a prompt moves as one piece) it sits in front of the nearest surface that could slide over it in either eye, so an object's edges and the gap filled beside them no longer cover a prompt's text. The crosshair at the middle keeps its target's depth. Needs the UI layer (`ps5-fg-uidesc.txt` or a built-in descriptor) | absent (on) | yes |
 | `ps5-fg-vr-ui-depth-show` | present = what the game draws into its UI layer is tinted green in the headset: a check that a prompt is in the UI layer (one that is not stays at the depth under it) | absent | yes |
-| `ps5-fg-uidesc.txt` | the game's UI layer's image descriptor, 8 hex words. Built in for a PS5 Pro with the launcher's PSSR off or a VR resolution PSSR 35 / 40 / 45 / 52 % (one a scale, live switches included); elsewhere the UI layer search finds it (`ps5-fg-vr-uifind-off`), or find it with `ps5-fg-dcbdump` (below). The file overrides both at the launch | built in, then searched | at HUD in view ON |
-| `ps5-fg-vr-uifind-off` | present = the game's draws are not searched for the UI layer: HUD in view uses only the built-in descriptor or `ps5-fg-uidesc.txt`. The search (read-only, ~0.3 ms once every few frames while it looks) finds the layer on a base PS5, other render sizes and after a live PSSR switch; the VR log's `hud:` lines say what it found | search on | yes |
+| `ps5-fg-uidesc.txt` | Optional eight-word UI image descriptor. Base PS5 can discover the current UI layer while the game draws. | automatic discovery | at HUD in view ON |
+| `ps5-fg-vr-uifind-off` | Present disables the automatic UI-layer search. A manual descriptor may then be needed. | search on | yes |
 | `ps5-fg-dcbdump` | create it in game: a one-shot dump of one frame's GPU commands to `/data/vivr/ps5-dcb.bin` / `.txt` (one hitch). `python3 native/tools/dcb_probe_decode.py ps5-dcb.bin ps5-dcb.txt` names the pass that draws into the display buffer from a 3840x2160 fmt 56 layer: that layer is the UI's | absent | yes |
 | `ps5-fg-vr-menu-scale` | the window's size while a pause menu, the map, the L1 loadout or the radio shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15. Menu (up and down): More head & ride > Gaze height | 0 | yes |
-| `ps5-fg-vr-haze` | the game's heat haze: absent = AUTO (on; with `ps5-fg-haze-reset-off`, off after the first live PSSR switch until the next launch), `1` = off, `2` = on. Menu: VR settings > Heat haze | AUTO | yes |
+| `ps5-fg-vr-haze` | Heat haze. AUTO is on. Use 1 for off or 2 for on. | AUTO | yes |
 | `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality (a further 4° blends); outside them they are drawn cheaper (bilinear, unsharpened, one warp per 2x2 pixels). Turns eye tracking on (not with `ps5-fg-vr-foveate-fixed`); with no eyes tracked the circle stays in the middle of the view, so it needs no calibration to save GPU time. Off costs ~1.3 ms a frame and can make head turns hitch. `0` = off. The menu offers 5, 10, 15, 20 | 10 | yes |
 | `ps5-fg-vr-foveate-fixed` | present = the full-quality circle stays in the middle of the view and the headset's eye tracking is off (the gaze ring too). Menu: VR eyes > Foveation type STATIONARY (EYE TRACKED = absent) | absent | yes |
 | `ps5-fg-vr-foveate-show` | present = the cheaper periphery is tinted red, to check that the sharp circle follows your eyes | off | yes |
@@ -142,7 +107,6 @@ when frame generation loads.
 | `ps5-fg-vr-6dof-phone` | while the phone is out (first person on foot; the game narrows its field of view then): `1` = the head's move goes to the drawn view alone instead of where the game publishes its camera, so the phone the game holds before that camera stays in your hand as you lean; `2` = the drawn view and the camera's copies, in the camera function. `0` = as everywhere else (the phone follows your head); `3` / `4` = `1` / `2` all the time (tests). Known: with `1`, NPCs' hair near you drifts off their heads while you lean with the phone out. The VR log's `6dof:` lines show the switches | `1` | yes |
 | `ps5-fg-vr-phone-back` | cm the view eases back while the phone is out, so the phone sits farther from your eyes (with `ps5-fg-vr-6dof-phone` `1` or `2`). `0` .. `30`; `0` = off. Menu: VR aim > Phone distance | `5` | yes |
 | `ps5-fg-vr-idle-hold` | standing still in first person, the camera's position is held (the game moves it with the character's idle animation, ~1.5 cm, which sways the world in the headset); walking, driving or a move farther than the radius lets it follow. The text is the radius in metres, `0` .. `0.1` (`0` = off) | `0.02` | yes |
-| `ps5-fg-noearlysnap` | turns off the early snapshot: the motion + depth copy that runs in the game's command stream right before PSSR (with PSSR at a reduced scale the game reuses that memory after PSSR, which shows as transparent squares in generated frames, e.g. with the dynamic minimap open or in a car). For tests only | absent | yes |
 | `ps5-fg-vr-tilt-off` | present = the 3D stays level when you tilt your head (by default the eyes' baseline follows the tilt) | off | yes |
 | `ps5-fg-vr-fp-start-off` | present = no first person at the start. By default, with VR on, the game is switched to first person once (R3 + D-pad right pressed for you) when it is on foot in third person and running for 3 s; switching back by hand stays. Menu: VR 3D & head > More head & ride > First-person start | on | yes |
 | `ps5-fg-vr-aim-eye` | the aiming eye: while L2 is held in first person, that eye sees the game's picture as drawn (no 3D shift) and the other eye takes all of the depth, so a gun's sights and red dots line up with the target, as when you shoot with your dominant eye. Absent = right; `left`; `both` = off (each eye half the shift, as before). The VR log's `aim eye:` lines show it. Menu: VR aim > Aiming eye | right | yes |
@@ -158,24 +122,15 @@ when frame generation loads.
 | `ps5-fg-vr-hz` | `120` = the headset's 120 Hz mode (the game at 40 fps: over the GPU budget in busy places). On no menu page | 90 Hz | no (next VR start) |
 | `ps5-fg-vr-8bit` | present = 8-bit eye images instead of 10-bit | 10-bit | no |
 | `ps5-fg-vr-gen92` | present = upstream's frame generator in VR (more GPU time; for comparisons) | the VR generator | yes |
-| `ps5-fg-vr-timing` | present = per-stage GPU timings, the headset's flip timing and its catch-ups in the VR log, measured only while present (2026-12-05: no measuring work by default) | off | yes |
-| `ps5-fg-patch-pro-mode` | present (PS5 Pro) = the game keeps Pro mode (its Pro quality settings and memory) and only PSSR is taken out, instead of the default "PSSR off", which makes the whole game run as a base PS5. Pro mode takes ~1.1 GiB more memory, so the game's GPU heap is shrunk by a further 256 MiB (a number of MiB in the file, 16 .. 1024, sets it) to leave room for the headset. Experimental | off | no (next launch) |
-| `ps5-fg-pssr-shrink` | with PSSR kept (the VR resolution PSSR 35 %, or `ps5-fg-keep-pssr`): how many MiB further the game's GPU heap is shrunk, `0` .. `1024`. PSSR makes the game take ~1 GiB more memory elsewhere, so without this the headset gets none; the heap's own use measured ~3.2 GiB of its 4700 MiB | 640 | no (next launch) |
+| `ps5-fg-vr-timing` | Log GPU and headset timing. Enable before launch to also compare QSSR and MOTION input samples. | absent | timing live, input check at launch |
 | `ps5-fg-patch-lod-75`, `ps5-fg-patch-lod-50` | present = draw distance 75% or 50% (the game's LOD scale: less CPU and GPU time, simpler far models; 50% shows pop-in). The menu's Game patches > Graphics page: Draw distance | full | no (next launch) |
 | `ps5-fg-patch-res-1296`, `ps5-fg-patch-res-1080`, `ps5-fg-patch-res-720` | present = the game renders at 2304x1296, 1920x1080 or 1280x720 instead of its 1440p (ZiZc3 and HSgod's resolution patch, built in). One at a time; turn the PS Patch System's resolution entries off, as they write the same place after us and win. A base PS5 gets 1080p when none is there; `ps5-fg-patch-res-1440` keeps the game's 1440p there. The menu's Game patches > Graphics page: Render resolution | 1440p (base PS5: 1080p) | no (next launch) |
-| `ps5-fg-patch-rt-sun` | present (PS5 Pro) = the "PS5 Pro look": ray-traced sun shadows (the Pro preset's, one tier lower) on the base preset. In VR at a busy club the game ran ~3 ms over its frame with it and draw distance 75% (no Pro look: 0–6 ms; the Pro tier: ~13 ms). Not with `ps5-fg-patch-pro-mode`. The menu's Game patches > Graphics page (on a Pro): PS5 Pro look. A flat launch's: a VR launch has the VR graphics page's RT sun shadows (`ps5-fg-vr-rt-sun`) instead. Experimental | off | no (next launch) |
-| `ps5-fg-vr-pro-tier` | present (PS5 Pro, a VR launch with PSSR) = the game's own Pro graphics preset instead of the base PS5's (VR graphics > Pro settings: Pro graphics tier; QUALITY) | off (the PS5 preset) | no (next launch) |
-| `ps5-fg-vr-rt-sun` | `1` = ray-traced sun shadows at tier 1, `2` = at the Pro's tier 2 with its sun shadow map (PS5 Pro, a VR launch with PSSR; VR graphics > Pro settings: RT sun shadows) | off | no (next launch) |
-| `ps5-fg-vr-bvh` | BVH quality `2` (the PS5 preset's) or `3` (the Pro's) (PS5 Pro, a VR launch with PSSR; VR graphics > Pro settings: RT detail) | 0 (LOW, `bvh-low`) | no (next launch) |
 | `ps5-fg-disclaimer-ok` | present = the disclaimer was accepted in the menu: the menu no longer opens on it and the launcher's notice stops. Delete it to see the disclaimer again | absent | yes |
 | `ps5-fg-fly-tasks` | present = a diagnostic: logs the player's active tasks to `ps5-worker.txt` (`fly tasks:` lines) standing and flying, to find the task behind the flailing animation while flying. Only while the file is there | off | yes |
 | `ps5-fg-hdr`, `ps5-fg-sdr` | present = the game's frames are read as HDR (10-bit) or SDR (8-bit) instead of detecting it from the frame. For a headset showing rainbow colours with HDR on (`ps5-fg-hdr`), or a detection that picks wrongly. The worker log's `live: HDR detector says` lines show what it saw | detected | yes |
 | `ps5-fg-gpucopy-off` | present = the worker copies the game's frame into the generator's ring on the CPU (~4.6 ms of CPU a real frame), as before c117. Absent (the default since c117) = the GPU copies it as the first work of each block (0.13-0.14 ms of GPU; headset flips taken > 5 ms late fell from 1.43 to 0.89 % in the club and 2.42 to 1.30 % driving, `docs/vr-tests.md` 2026-12-07). The first switch to flip when a picture or timing regression appears after c117. Falls back to the CPU copy by itself when the driver has no borrowed-memory entry point (`ps5vk_ps5_memory_at`) or the pipeline fails to create. Worker log `live: frame copy-in on the GPU/CPU`; `copyin:` counters in `ps5-lsfg-run.txt`; the GPU cost shows as `copyin` in the VR `stages` line (`ps5-fg-vr-timing`). Upstream `a788fb3` | absent (the GPU copy) | yes |
-| `ps5-fg-nodbgwait` | present = frame generation loads as soon as the world appears even while a debugger payload (ps5debug, port 744) is running. Without it, it loads 25 s later then (with a notification), so a tool writing into the game at that moment finishes first: both at once closed the game at launch on a PS5 Pro 13.00 (upstream `6a97aa5`) | wait | no (next launch) |
+| `ps5-fg-nodbgwait` | Present skips the 25-second startup delay when a debugger is running. Leave it absent when other tools need time to finish. | wait | no (next launch) |
 | `ps5-fg-patch-skipintro-off` | present = the startup logo movie plays (the Skip intro logos patch stays out). The menu's Game patches page (on the TV): Skip intro logos | skipped | no (next launch) |
-| `ps5-fg-patch-pssr-jitter-off` | present = the PSSR upscaler's sub-pixel jitter keeps its stock 32-frame period (the 128-phase patch stays out). With PSSR kept on a PS5 Pro the mod lengthens it to 128 so bright sky and the sun behind foliage stop breaking into flickering dots; no GPU cost | 128 phases (on wherever PSSR is live) | no (next launch) |
-| `ps5-fg-patch-pssr-lodbias-off` | present = PSSR's texture LOD bias keeps the game's extra -1 (the bias patch stays out). On a Pro with PSSR kept at 35 / 40 % the mod drops that -1 (-1.51 instead of -2.51 at 35 %) so the alpha-tested foliage sparkles less; distant textures go slightly softer | dropped at PSSR 35 / 40 % | no (next launch) |
-| `ps5-fg-patch-pssr-lodbias-on` | present = also drop PSSR's extra -1 texture LOD bias at PSSR 45 / 52 % (it is on by default only at 35 / 40 %, where the big upscale oversharpens most) | off above 40 % | no (next launch) |
-| `ps5-fg-haze-reset-off` | present = the game's heat-haze input is no longer zeroed after its resets (upstream #194), and Heat haze AUTO goes back to off after the first live PSSR switch. Without it the input is zeroed after each reset, so a live switch no longer leaves the haze drawn over everything past ~30 m; the worker log's `haze reset:` lines show each zeroing | zeroing on | yes |
+| `ps5-fg-haze-reset-off` | Present disables clearing the heat-haze input after a renderer reset. | zeroing on | yes |
 
-The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refresh: on a 60 Hz TV the game is still held to 30 fps (the TV shows the game's own frames while VR runs).
+In STOCK mode the headset gets 2 generated frames per real one at 90 Hz whatever the TV's refresh: on a 60 Hz TV the game is still held to 30 fps (the TV shows the game's own frames while VR runs).

@@ -1,18 +1,44 @@
 <p align="center"><img src="docs/vivr-logo.png" alt="VIVR" width="520"></p>
 
-# VIVR — VR for VI
+# VIVR QSSR for GTA VI
 
-> **QSSR alpha for base PS5.** This fork of [VIVR](https://github.com/thenayr/vivr) adds two experimental
-> QSSR profiles. Bring your own **`libScePsmlMfsr2b.prx`**. Follow the
-> [module preparation guide](docs/qssr.md#prepare-the-qssr-module) before selecting QSSR.
-> On-console performance and image quality for these profiles remain unverified.
+Play GTA VI in stereo on PS VR2 with head tracking, eye-tracked foveated rendering of the
+eye images and an in-headset menu. This fork of [VIVR](https://github.com/thenayr/vivr)
+targets **base PS5 and PS5 Slim on firmware 13.60** with **PPSA38500 version 01.002.001**.
+PS5 Pro and other firmware or game versions are unsupported.
 
-**VR for VI puts the game in your PlayStation VR2 headset:** stereo 3D at 90 Hz, head tracking, eye-tracked
-foveated sharpening and a full in-game menu, on a jailbroken PS5 Pro or PS5 running firmware 13.60. It also adds
-frame generation on the TV, flight stick and steering wheel support, vehicle spawning and a set of built-in graphics
-patches.
+**[Download v0.3.0](https://github.com/johninnl-mirror/vivr-qssr/releases/tag/vr-v0.3.0)**
+ · [Install](#install) · [Prepare your QSSR module](docs/qssr.md#prepare-the-qssr-module)
+ · [Settings](docs/SETTINGS.md) · [Hardware results](docs/dev7-inputs.md)
 
-> **Experimental.** VIVR has been tested on one PS5 Pro. A base PS5 is supported but untested. Expect rough edges.
+## Start here
+
+The default VR profile is **QSSR 40→60**. VI aims for 40 game frames per second at 1280 × 720.
+QSSR reconstructs a 2560 × 1440 scene. BLEND 60 uses motion and depth to target 60 new
+stereo pairs per second. PS VR2 handles the intervening panel refreshes. Leave forced 120 Hz
+TV output and external FPS and resolution patches off.
+
+| What you want | Game FPS | Frame generation |
+| --- | ---: | --- |
+| Default 40→60 | 40 | BLEND 60 |
+| Fewer interpolation trails, 40→40 | 40 | OFF |
+| More game-frame time, 30→60 | 30 | BLEND 60 |
+| No interpolation at 30 fps | 30 | OFF |
+
+**Bring your own `libScePsmlMfsr2b.prx`.** The release includes two ELF payloads and checksums.
+The QSSR module is separate. If the check fails, the game uses its own upscaler.
+Upgrading from alpha.1 requires the [VI-compatible module](docs/qssr.md#prepare-the-qssr-module).
+
+Hold the **touchpad for 0.6 seconds** and open **Graphics → QSSR settings**. Close and relaunch
+the game to apply changes. To recenter, face forward and **hold Options for 0.6 seconds**.
+
+**What we measured.** The DEV.7 test on a base PS5 averaged **39.21 game fps** at 720p → 1440p
+with generation **OFF**. The player reported more comfort and less ghosting at night in the headset.
+The 60 fps default is a target. It has not yet been measured in this configuration on the console.
+
+> **Experimental VR software.** An earlier 900p → 1440p build targeting 40→120 produced a
+> blackout and shaking. The cause remains unresolved. Stop using the headset if the picture
+> blacks out or becomes unstable.
 
 ## Contents
 
@@ -39,12 +65,10 @@ launch it in VR (VR switched on and a PS VR2 connected) or flat on the TV.
 
 **In the headset:**
 
-- **90 Hz from 30 fps by default.** The game is held at 30 frames a second, and a motion-vector frame generator makes the two
-  frames between each pair of real ones.
-- **Experimental base PS5 profiles on 13.60.** Open Graphics → VR profile in the headset.
-  QSSR 30→60 targets 30 real plus 30 generated frames. QSSR 40→120 uses VI-Patch timing for 40 real plus
-  80 generated frames. Both use the same launcher and module. Close and relaunch the game to switch.
-  See [setup and comparison](docs/qssr.md).
+- **QSSR 40→60 by default.** Adjust Game FPS, Frame generation, Render resolution and QSSR
+  target independently. The 120 Hz headset panel runs with 60 application submission slots.
+  Selecting STOCK restores the original VR scheduler, normally 30 game fps and 90 Hz output.
+  See [the full profile guide](docs/qssr.md).
 - **Stereo 3D.** Each frame becomes a left and a right eye image, built from the game's own depth. 3D strength,
   nearest depth and screen size are adjustable.
 - **Head tracking and 6DoF.** Your head turns the game's camera; optionally leaning, crouching and stepping move it.
@@ -56,8 +80,6 @@ launch it in VR (VR switched on and a PS VR2 connected) or flat on the TV.
   dominant aiming eye so sights line up, a magnified scope view, and comfort options for scripted moments.
 - **The HUD where you can see it.** The minimap, bars, money, notifications and phone are drawn again nearer the
   middle of the view, and prompts and subtitles sit in front of the scene.
-- **Graphics presets** (PS5 Pro): PSSR render scaling and the Pro's ray-traced settings, tuned for the headset's GPU
-  budget.
 - **The system's own PS VR2 library** (`libSceHmd2`) drives the headset, the way a VR title does.
 
 **On the TV** (a flat launch): frame generation from 40 to 120 fps or 30 to 60 fps, with sharpening, colour and HUD
@@ -85,8 +107,7 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Requirements
 
-- **A PS5 Pro or PS5 on firmware 13.60.** VR calls into the system's PS VR2 libraries at 13.60's addresses. On other
-  firmware VIVR checks them, keeps VR off and says so in a notification.
+- **A base PS5 on firmware 13.60.** The launcher and loader reject other firmware and PS5 Pro.
 - **A jailbreak with kstuff**, and an ELF loader (elfldr on port 9021, or a payload manager).
 - **The game, version 01.002.001** (PPSA38500), with its own eboot.
 - **A PS VR2**, connected by USB and set up, for VR.
@@ -94,12 +115,12 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Install
 
-**For QSSR on base PS5**, first [prepare your own `libScePsmlMfsr2b.prx`](docs/qssr.md#prepare-the-qssr-module).
-The original and loader-ready files have different hashes. Copy the verified 930,266-byte result to
-`/data/vivr/libScePsmlMfsr2b.prx`. STOCK and plain 60 FPS work without this file.
-
-You need two files from the release: `vr-enable.elf` and `ps5-vi-vr-auto.elf`. Everything VIVR keeps on the console
-lives in `/data/vivr/`.
+Download [the release](https://github.com/johninnl-mirror/vivr-qssr/releases/tag/vr-v0.3.0).
+Use the matching source archive for the module preparation helper. Verify the ELF downloads
+against `SHA256SUMS`. With the game closed, [prepare your own QSSR module](docs/qssr.md#prepare-the-qssr-module)
+and copy the verified **930,266-byte** VI package to `/data/vivr/libScePsmlMfsr2b.prx`.
+The Longshot package has the same size and a different hash. STOCK and plain 60 FPS also
+work without a QSSR module.
 
 1. **Mark the game as a PS VR2 app (once).** With the game closed, send `vr-enable.elf` to your ELF loader. It sets
    the "PS VR2 supported" bit in the system's app database, backing the database up first to `/data/vivr/ps5-vi-vr/`.
@@ -107,16 +128,21 @@ lives in `/data/vivr/`.
    kstuff reinstall): a launch with the headset then stays on the TV with a notification, *no VR this time*; send
    `vr-enable.elf` again.
 2. **Send `ps5-vi-vr-auto.elf`** once per console boot, or put it in your payload manager's autoload. It stays
-   resident and arms every game launch. A clean install starts on STOCK. To try the QSSR profiles, supply your
-   own matching module at `/data/vivr/libScePsmlMfsr2b.prx` and follow [profile setup](docs/qssr.md).
+   resident and arms every game launch. Wait for the notification. A clean VR install selects
+   **40→60 BLEND**. Existing saved profile and generation settings take priority. To set the default
+   on an older install, select QSSR, Game FPS 40, BLEND 60, AUTO render and 1440P target.
 3. **Start the game with the headset on.** VR and head tracking are on by default. The headset switches to the game
    when you reach the game world; a few seconds later the menu opens by itself in the headset on the disclaimer
    (first launch only): accept it with Cross. Hold the touchpad for 0.6 s to open the menu again.
 
 The game still launches flat whenever the PS VR2 is off or unplugged at launch, so you can play on the TV without
 changing anything. To stay on the TV with the headset on, set **VR headset** OFF, the first row of the menu's main page
-on the TV. An older install's `/data/ps5-fg-*` files are moved into `/data/vivr/` on the launcher's first run; nothing
-else in `/data` is touched.
+on the TV. Give the console at least 20 seconds after closing the game before replacing a resident
+launcher. Never replace a payload during gameplay.
+
+**Verify the launch.** Look for `launch: VR` in `/data/vivr/ps5-fg-loader.txt` and advancing
+`QSSR: GPU completed` entries in `/data/vivr/ps5-worker.txt`. A QSSR menu selection alone
+does not confirm reconstruction. If ps5debug is running, allow another 25 seconds after the world loads.
 
 ## Controls
 
@@ -226,7 +252,8 @@ front of you as a panel with a green **VR** mark. Most rows apply at once; graph
 | **VR eyes** | Foveation (OFF, 5° – 20°), Foveation type (EYE TRACKED / STATIONARY), Gaze ring, Gaze height |
 | **VR aim** | Aim follows head (OFF / AIM / GUN / SMOOTH), Aim in 3rd person, Aim zoom, Aim field of view, Aiming eye, Aim pull-back, Phone distance, Scope view |
 | **VR settings** | What this launch was, First person, Prone, Bike eye height, Car eye height, Clear picture (no vignette, dark edges, depth of field, motion blur), Exposure (fast eye adaptation), Heat haze |
-| **VR graphics** | VR profile (base PS5 on 13.60), Preset, Upscaler, Render resolution, Pro settings (Pro graphics tier, RT sun shadows, RT detail), Draw distance, Volumetrics, GPU headroom, Reset to defaults |
+| **VR graphics** | VR profile, QSSR settings or stock Render resolution, Draw distance, Volumetrics, GPU headroom, Reset |
+| **QSSR settings** | Game FPS, Frame generation, Render resolution, QSSR target and Stereo path when available |
 | **Peripherals** | Wheel rumble, Wheel spring, Wheel dead zone, Force push to start, Windows (unstable) |
 | **Spawn vehicles** | Fly like Superman (OFF / ON / NO CLIP), Helicopters, Planes, Cars, Motorcycles |
 
@@ -235,17 +262,18 @@ patches, Spawn vehicles). Game patches holds the overlay, motion blur, skip intr
 resolution and draw distance), your own XML patches, VR settings (with VR graphics inside, to set them before a VR
 launch) and Peripherals.
 
-### Graphics presets (PS5 Pro)
+### Base PS5 frame rates
 
-| Preset | Render resolution | Graphics |
-|---|---|---|
-| PERFORMANCE | PSSR 35 % (1344×756) | the base PS5's preset, RT detail LOW |
-| **BALANCED** (default) | PSSR 45 % (1728×972) | the base PS5's preset, RT detail LOW |
-| QUALITY | PSSR 52 % (1984×1116) | the Pro's own preset and ray tracing |
-| EXTREME | PSSR 60 % (2304×1296) | the Pro's own preset and ray tracing: the sharpest, for light places; busy ones stutter |
+| Game FPS | Frame generation | Target new pairs per second |
+| --- | --- | --- |
+| 30 | OFF | 30 |
+| 40 | OFF | 40 |
+| 30 | BLEND 60 or WARP 60 | 60 |
+| 40 | BLEND 60 or WARP 60 | 60 |
 
-PSSR upscales the render to 4K before the eye images are made. Changing any Pro setting makes the preset CUSTOM. A
-base PS5 on STOCK renders at 1116p with TAA, with volumetrics low and a set of GPU headroom cuts on.
+To check ghosting, leave the render and target sizes fixed and start with OFF. Compare the same
+movement with BLEND 60. WARP 60 is an experiment for double edges and can introduce visible jumps.
+Read [the evidence and limitations](docs/frame-generation-comparison.md).
 
 ### Peripheral settings
 
@@ -279,10 +307,10 @@ Your XML patches. The page also lists the PS Patch System's own entries: those s
   Dark-area lift.
 - **Switch the headset on before starting the game.** Started with it off, the game launches flat; switching it on
   mid-game starts VR without the VR graphics settings.
-- **Leave external frame-rate patches off in VR**. QSSR 40→120 manages its own 40 FPS timing. Stock VR holds the game
+- **Leave external frame-rate patches off in VR**. The QSSR 40 fps setting manages its own 40 FPS timing. Stock VR holds the game
   at an even 30 fps.
 - **Turn the PS Patch System's resolution entries off.** They overwrite VIVR's render resolution.
-- **Busy places judder?** Pick PERFORMANCE, or lower Draw distance to 75 %.
+- **Busy places judder?** Lower the render resolution or set Draw distance to 75 %.
 
 ### Recommended settings in the game's own menu
 
@@ -307,17 +335,16 @@ and effects without depth, like glass, smoke and particles, sit at the depth of 
 
 ### What makes the frame generation? DLSS? FSR?
 
-Neither. VIVR's default generator (MOTION, from [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)) uses the game's
-own motion vectors and depth to make two frames between every pair of real ones: 30 fps in, 90 Hz out. DLSS can't run
-on the PS5's AMD GPU. FSR 3.1 is available as a TV-only alternative. The PS5 Pro has no frame generation of its own:
-PSSR only upscales.
+VIVR uses MOTION from [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) for headset frames.
+It reads VI's motion vectors and depth. QSSR reconstructs the game scene before stereo.
+In QSSR settings you can disable temporal interpolation while keeping stereo and head tracking.
+The FSR 3.1 generator is a TV option.
 
 ### Is this just reprojection? Isn't reprojection choppy?
 
-No to both. The choppiness people know comes from *repeated frames*: a game that misses the refresh rate has each
-frame shown several times, rotated to your head, so the world judders while head turns stay smooth. VIVR shows a new
-frame on every 90 Hz refresh. The headset's reprojection still runs, as in every PS VR2 game, but only to correct your
-head's rotation at the last moment (~7 ms before display), which is why looking around feels immediate.
+The headset reprojects each submitted pair for later head motion. Frame generation also
+estimates movement inside the scene. The QSSR profiles let you turn that estimation off.
+A stable panel refresh alone cannot tell you how often the scene changes.
 
 ### Why does turning with the right stick smear more than turning my head?
 
@@ -327,14 +354,13 @@ ROTATE turns the generated frames exactly, which reduces the smear.
 
 ### Does frame generation add input lag?
 
-Yes, for what the game draws, not for head rotation. Each real frame is held back while its in-between frames are made
-and shown first: roughly 55–65 ms from render to full display *(estimate, from the frame schedule)*. Compared with the
-game flat on a fast TV, controller actions feel roughly 40–60 ms later; looking around is faster than any flat screen.
+Interpolation uses two game frames, so it can add latency to controller actions. Hmd2 still
+corrects head rotation at display time. Latency has not been measured on DEV.7.
 
-### Why 30 fps and not 45 or 60?
+### Which game rate should I use?
 
-GPU time. The game, the stereo eye images and frame generation all share one GPU at 90 Hz. A 120 Hz mode with the
-game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
+30 fps gives the game and stereo work 33.3 ms per frame. At 40 fps they have 25 ms.
+Check the PAIRS counter and missed flips before judging how smooth a mode is.
 
 ## Troubleshooting
 
@@ -371,21 +397,20 @@ game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
   on the wheel, which is why Windows is off by default.
 - **GPU budget.** Busy places (clubs, dense downtown) can go over budget at higher render scales; the headset then
   gets fewer new frames and judders.
-- **Live render-resolution switches** can leave garbage in the picture (specks, a blue haze, coloured blocks on car
-  chrome) until the next switch. Switch back to the value you launched at, or restart: fresh launches are clean.
+- **Resolution changes** apply on a new game launch. You can change them without reinstalling.
 - **Stick turns** smear more than head turns, even with VR 3D & head > Stick turns at ROTATE (the default).
 - **Rain** looks flat and large: the game draws falling rain without depth.
 - **HUD depth.** Prompts, markers and subtitles sit just in front of the nearest surface beside them, so their depth
   changes with the scene. The HUD drawn in view is flat.
 - **Menus and pauses** show flat and smaller, fixed where you were looking.
 - **The phone.** Leaning with the phone out, nearby characters' hair can drift off their heads.
-- **Base PS5:** untested. HUD in view relies there on VIVR finding the game's UI layer by itself (the VR log's
+- **HUD detection.** HUD in view relies on VIVR finding the game's UI layer by itself (the VR log's
   `hud:` lines say whether it did; [docs/SETTINGS.md](docs/SETTINGS.md), `ps5-fg-vr-uifind-off`, `ps5-fg-dcbdump`).
 
 ## Logs
 
-All in `/data/vivr/`. Include them when you report a problem ([GitHub issues](https://github.com/thenayr/vivr/issues)
-or the [Discord](https://discord.gg/VaUjGK9N9A)).
+All logs are under `/data/vivr/`. Include the relevant session, firmware, game version, input and
+target sizes and the selected generation mode in a report. Review logs before sharing them.
 
 | File | Contents |
 |---|---|
@@ -421,7 +446,7 @@ it at [AGENTS.md](AGENTS.md).
 
 ## Support
 
-**VIVR is free and will always be free.** It is made in spare time; if you enjoy it, you can buy me a coffee:
+VIVR QSSR is free. The link below supports the original VIVR developer, thenayr.
 
 <a href="https://buymeacoffee.com/thenayr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="48"></a>
 

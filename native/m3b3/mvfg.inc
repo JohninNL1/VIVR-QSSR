@@ -90,8 +90,6 @@ static volatile bool g_fg_hud_always = false;
 /* the extra HUD rectangles (mvfg.comp, hud_mask bit 2): status bars, money, vehicle-name popup. On unless
  * /data/vivr/ps5-fg-nohudextra exists (live, for A/B). */
 static volatile bool g_fg_hud_extra = true;
-/* the early snapshot (below, es_*): on unless /data/vivr/ps5-fg-noearlysnap exists (live) */
-static volatile bool g_es_on = true;
 /* the LSFG Guard (2026-12-02, mvfg.comp pass 8): with LSFG generating, the player is taken from the real frame inside
  * her outline (the game's depth and motion). On by default in SDR; /data/vivr/ps5-fg-noguard turns it off (live, for A/B) */
 static volatile bool g_fg_guard_on = true;
@@ -232,6 +230,11 @@ static uint32_t g_fg_stab_cur = 0;
 static uint64_t g_fg_stab_blocks = 0, g_fg_stab_fresh = 0; /* steadied; of them, with no history */
 static VkImageView g_fg_lvl[2][FG_LEVELS + 1] = {};
 static uint32_t g_fg_lvl_w[FG_LEVELS + 1], g_fg_lvl_h[FG_LEVELS + 1];
+// Shared first line, early 8x8 grid, then eight late result slots.
+static constexpr unsigned FG_TAG_BYTES = (160u + 8u * 80u) * 4u;
+static uint32_t *g_fg_check;
+static bool g_fg_check_on;
+static bool g_fg_early_ready; // set only after QSSR preparation succeeds
 static VkBuffer g_fg_snap = VK_NULL_HANDLE, g_fg_keys = VK_NULL_HANDLE, g_fg_tags = VK_NULL_HANDLE;
 static VkSampler g_fg_sampler = VK_NULL_HANDLE;
 /* the last recorded block's frame count, near plane and vertical field of view (radians: the upscaler's input +0x48,
@@ -353,7 +356,7 @@ static bool fgc_pass(VkDevice device, int pass)
 #endif
 
 /* descriptor writing: up to FG_WRITER_MAX bindings of one set (more are dropped: the arrays never overflow) */
-#define FG_WRITER_MAX 12u
+#define FG_WRITER_MAX 14u
 struct fg_writer
 {
     VkWriteDescriptorSet w[FG_WRITER_MAX];
@@ -407,21 +410,21 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType SI = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                            ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    const VkDescriptorType t0[] = {SI, SI, SB, SB}, t1[] = {SB, ST, SB, ST, ST, ST, ST, ST}, t2[] = {ST, SB}, t3[] = {ST, SB, ST, ST},
+    const VkDescriptorType t0[] = {SI, SI, SB, SB, SB}, t1[] = {SB, ST, SB, ST, ST, ST, ST, ST}, t2[] = {ST, SB}, t3[] = {ST, SB, ST, ST},
                            t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST};
     const uint64_t c0 = tsc();
 #if G6_PROF
     lsfg_heap_dump("before MOTION's pipelines");
 #endif
 #if G6_PROF
-    bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 8) && fg_pass(device, 2, t2, 2) &&
+    bool ok = fg_pass(device, 0, t0, 5) && fg_pass(device, 1, t1, 8) && fg_pass(device, 2, t2, 2) &&
               fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2);
     lsfg_heap_dump("before MOTION's pass 6");
     ok = ok && fg_pass(device, 6, t6, 7);
     lsfg_heap_dump("after MOTION's pass 6");
     ok = ok && fg_pass(device, 7, t6, 7) && fg_pass(device, 8, t6, 7) && fg_pass(device, 9, t6, 7);
 #else
-    const bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 8) && fg_pass(device, 2, t2, 2) &&
+    const bool ok = fg_pass(device, 0, t0, 5) && fg_pass(device, 1, t1, 8) && fg_pass(device, 2, t2, 2) &&
                     fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2) &&
                     fg_pass(device, 6, t6, 7) && fg_pass(device, 7, t6, 7) && fg_pass(device, 8, t6, 7) &&
                     fg_pass(device, 9, t6, 7);
@@ -445,15 +448,15 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     void *tags_mapped = nullptr;
     g_fg_snap = fg_buffer(allocator, rn * 8u * 3u, false, nullptr);
     g_fg_keys = fg_buffer(allocator, rn * 4u * 2u, false, nullptr);
-    g_fg_tags = fg_buffer(allocator, 64, true, &tags_mapped);
+    g_fg_tags = fg_buffer(allocator, FG_TAG_BYTES, true, &tags_mapped);
     g_fg_dil = fg_image(device, allocator, FG_RW, FG_RH);
 #if G6_VR
-    /* Three pairs per block need the seventh eye slot. The classic pass
-     * only uses the live render rectangle for all three history images. */
-    if (g_vr_profile == VR_QSSR_40)
+    /* Reserve the active render rectangle for the three depth-history
+     * images. This leaves room for the QSSR context and eye buffers. */
+    if (g_vr_profile)
     {
-        g_fg_stab_w = 1280u;
-        g_fg_stab_h = 720u;
+        g_fg_stab_w = g_vr_scene.iw;
+        g_fg_stab_h = g_vr_scene.ih;
     }
 #endif
     for (int h = 0; h < 2; h++) /* .x the smoothed depth (signed: the side), .y the held nearer depth (mvfg.comp PASS 1) */
@@ -473,7 +476,9 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     if (tags_mapped)
     {
         memset(tags_mapped, 0xff, 64); /* no frame has a snapshot yet */
-        ps5vk_flush_cpu_cache(tags_mapped, 64);
+        g_fg_check = static_cast<uint32_t *>(tags_mapped);
+        memset(g_fg_check + 16, 0, FG_TAG_BYTES - 64);
+        ps5vk_flush_cpu_cache(tags_mapped, FG_TAG_BYTES);
     }
     VkSamplerCreateInfo sci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sci.magFilter = VK_FILTER_LINEAR;
@@ -516,7 +521,8 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     w.image(SI, g_mv_views[0]); /* the game's motion (raw words installed per block) */
     w.image(SI, g_mv_views[1]); /* the game's depth */
     w.buffer(g_fg_snap, snap_bytes);
-    w.buffer(g_fg_tags, 64);
+    w.buffer(g_fg_tags, FG_TAG_BYTES);
+    w.buffer(g_fg_keys, keys_bytes); // early data expires before pass 1 clears the scatter keys
     w.commit(device);
     g_fg_set_prep = alloc_set(1);
     w.begin(g_fg_set_prep);
@@ -750,17 +756,6 @@ static void mvfg_poll(void)
         }
     }
     {
-        const bool es = !sw_on(VIVR_DIR "ps5-fg-noearlysnap");
-        static bool logged = false;
-        if (es != g_es_on || !logged)
-        {
-            g_es_on = es;
-            logged = true;
-            flog(VIVR_DIR "ps5-worker.txt", "live: early snapshot %s\n",
-                 es ? "on (motion + depth copied right before PSSR)" : "OFF (" VIVR_DIR "ps5-fg-noearlysnap)");
-        }
-    }
-    {
         const bool guard = !sw_on(VIVR_DIR "ps5-fg-noguard");
         static bool logged = false;
         if (guard != g_fg_guard_on || !logged)
@@ -982,6 +977,16 @@ static void fg_run(VkCommandBuffer cmd, bool classic, int pass, VkDescriptorSet 
         c.half_ = pc.half_;
         c.hud_mask = (pc.hud_mask & 3u) | ((pc.hud_mask & 32u) != 0u ? 4u : 0u); /* HUD rectangles, 10-bit, HEAD */
         c.stale = pc.stale;
+        if (pass == 0 && g_fg_vr_wants && __atomic_load_n(&g_fg_early_ready, __ATOMIC_ACQUIRE))
+            c.stale |= 8u | (g_fg_check_on ? 4u : 0u);
+        if ((pass == 6 || pass == 7) && g_vr_gen == VR_GEN_WARP && g_fg_vr_wants)
+            c.hud_mask |= 32u;
+        // Keep motion, head transforms and HUD in 4K coordinates. Only
+        // pass 6's write grid shrinks. Pass 7 supplies the direct warp.
+        if (pass == 6 && g_vr_fg_block == VR_FG_1440)
+            c.hud_mask |= 8u;
+        if (pass == 7 && g_vr_fg_block == VR_FG_DIRECT)
+            c.hud_mask |= 16u;
         c.rw = lvl_w ? lvl_w : base_w;
         c.rh = lvl_h ? lvl_h : base_h;
         c.dw = dw;
@@ -1035,162 +1040,6 @@ static struct
     uint32_t rw, rh; /* the render size it ran at */
 } g_fg_round = {~0ull, 0, {}, false, FG_RW, FG_RH};
 static uint64_t g_fg_extra_rounds = 0;
-
-/* ---- the early snapshot (upstream #164, bsk193: f18e795 / ce2244f; ported 2026-12-04) ----
- * The game's motion image is only sure to hold motion while its upscaler reads it: after PSSR the game may reuse that
- * memory, and pass 0 at the frame's end (in the chain) then copies something else. Upstream saw it with the PS5 preset
- * on a Pro ("grain over the whole picture"); here with the Pro tier (the preset off) at PSSR 35 % whenever the minimap
- * draws (console 2026-12-04: the motion image's every texel garbage while it is up - 17 % NaN or over 4000 px, the
- * rest plausible-looking - clean with it off; "transparent pixelated squares" in every generated frame, the real ones
- * and the TV clean). So pass 0 for frame f runs right before PSSR's own commands, in the game's command stream:
- *   the game's PSSR wrapper (eboot+0x43875a0) asks libScePsml_mfsr2 how many words its dispatch needs (import
- *   ZLL31lzzxr4, GOT eboot+0xa3eb360), reserves them in its AGC command buffer and has the library write them there
- *   (import lrJwpLjKXRc, GOT eboot+0xa3eb368: ctx, {words *, count}, parameters), then moves the write pointer on.
- *   es_size_hook adds our block's words to the count; es_write_hook copies our block to the start of the span and
- *   hands the library the rest. Our block is the VR generator's pass 0 alone, built ahead by the worker (es_build,
- *   frame f+2 when frame f is published: recorded and run in the same order as the chains).
- * The write hook is installed before the size hook, so a size is never raised without the words being written. A
- * block not ready in time: no snapshot, that frame's tag does not match and it is shown without generated frames.
- * While early snapshots arrive the chain's own pass 0 only sets the tag's flags (pc.stale bit 2); when they stop (a
- * menu, the other upscaler, upstream's generator) it copies again as before. Only the VR generator (mvfg_classic) has
- * the tag-only pass 0 here. */
-#define ES_GOT_SIZE (GAME_BASE + 0xa3eb360ull)
-#define ES_GOT_WRITE (GAME_BASE + 0xa3eb368ull)
-#define ES_RING 8
-#define ES_MAX_WORDS 4096u
-enum
-{
-    ES_NONE = 0,
-    ES_READY = 1,
-    ES_TAKEN = 2
-};
-struct es_slot
-{
-    volatile int state;
-    uint64_t frame;
-    uint32_t words;
-    uint32_t buf[ES_MAX_WORDS];
-};
-struct es_span
-{
-    uint32_t *ptr;
-    uint32_t words;
-};
-typedef uint64_t (*es_fn6)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
-/* on the heap (the inline set-up, before es_install): as a static array its 128 KiB pushed the module's image past its
- * pre-allocated 32 MiB region (console 2026-12-04: total_size 0x2014000 - the loader's late path then took ~590 MiB
- * the headset's eye images need, and VR started flat) */
-static es_slot *g_es_slots = nullptr;
-static VkCommandBuffer g_es_cmds[ES_RING] = {};
-static bool g_es_cmds_ok = false, g_es_hooked = false;
-static volatile uint64_t g_es_next_frame = 0; /* the frame the game is recording (the flip hook: its last frame + 1) */
-static volatile uint64_t g_es_last_hit = 0;   /* the last frame whose snapshot went into the game's stream */
-static volatile uint64_t g_es_hits = 0, g_es_misses = 0;
-static uint64_t g_es_built = 0, g_es_build_fails = 0, g_es_early_blocks = 0;
-static uint64_t g_es_orig_size = 0, g_es_orig_write = 0;
-static es_slot *volatile g_es_pending = nullptr;
-static volatile uint32_t *g_es_marker = nullptr;
-
-/* the game's render thread, inside its PSSR wrapper: memory only. All six integer registers are forwarded as they
- * came (as mv_apply_hook does), and the library is called before anything of ours runs. */
-static uint64_t es_size_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
-{
-    const uint64_t rc = ((es_fn6)g_es_orig_size)(a, b, c, d, e, f);
-    uint32_t *const out = (uint32_t *)(uintptr_t)b;
-    g_es_pending = nullptr;
-    if ((uint32_t)rc == 0 && out != nullptr && g_es_on)
-    {
-        const uint64_t fr = g_es_next_frame;
-        es_slot &s = g_es_slots[fr % ES_RING];
-        int ready = ES_READY;
-        if (fr != 0 && s.frame == fr &&
-            __atomic_compare_exchange_n(&s.state, &ready, ES_TAKEN, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-        {
-            *out += s.words;
-            g_es_pending = &s;
-        }
-        else
-            g_es_misses++;
-    }
-    return rc;
-}
-static uint64_t es_write_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
-{
-    es_slot *const s = g_es_pending;
-    es_span *const span = (es_span *)(uintptr_t)b;
-    g_es_pending = nullptr;
-    if (s == nullptr || span == nullptr || span->ptr == nullptr || span->words <= s->words)
-        return ((es_fn6)g_es_orig_write)(a, b, c, d, e, f);
-    /* our block first in the span, the library's words after it: the library writes its part, then ours is copied */
-    uint32_t *const ours = span->ptr;
-    es_span rest = {span->ptr + s->words, span->words - s->words};
-    const uint64_t rc = ((es_fn6)g_es_orig_write)(a, (uint64_t)(uintptr_t)&rest, c, d, e, f);
-    if ((uint32_t)rc == 0) /* else the wrapper does not move its write pointer: nothing of the span is run */
-    {
-        memcpy(ours, s->buf, (size_t)s->words * sizeof(uint32_t));
-        g_es_hits++;
-        g_es_last_hit = s->frame;
-    }
-    return rc;
-}
-/* the worker thread, once: both GOT slots must already point into a system library (PSSR has run) */
-static void es_install(void)
-{
-    const char *const L = VIVR_DIR "ps5-worker.txt";
-    const uint64_t a = *(volatile uint64_t *)(uintptr_t)ES_GOT_SIZE, b = *(volatile uint64_t *)(uintptr_t)ES_GOT_WRITE;
-    const uint64_t active = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
-    const bool pssr = mv_plausible(active) && *(volatile uint64_t *)(uintptr_t)active == MV_VT_PSSR;
-    if (!pssr || a < 0x800000000ull || b < 0x800000000ull || a == b)
-    {
-        flog(L, "early snapshot: not hooked (%s; the PSSR library's slots hold %#llx, %#llx)\n",
-             pssr ? "slots not bound to a system library" : "the active upscaler is not PSSR", (unsigned long long)a,
-             (unsigned long long)b);
-        return;
-    }
-    g_es_orig_size = a;
-    g_es_orig_write = b;
-    const uint64_t page = ES_GOT_SIZE & ~0x3fffull;
-    if (mprotect((void *)(uintptr_t)page, 0x4000, 0x3) != 0)
-    {
-        flog(L, "early snapshot: mprotect refused the GOT page - not hooked\n");
-        return;
-    }
-    *(volatile uint64_t *)(uintptr_t)ES_GOT_WRITE = (uint64_t)(uintptr_t)&es_write_hook; /* first: see above */
-    *(volatile uint64_t *)(uintptr_t)ES_GOT_SIZE = (uint64_t)(uintptr_t)&es_size_hook;
-    const int back = mprotect((void *)(uintptr_t)page, 0x4000, 0x1);
-    g_es_hooked = true;
-    flog(L, "early snapshot: hooked the PSSR library's size query (%#llx) and command write (%#llx); RELRO back rc %d\n",
-         (unsigned long long)a, (unsigned long long)b, back);
-}
-/* is frame seq+1's snapshot expected early? (one arrived for one of the last frames) */
-static bool es_early(uint64_t seq)
-{
-    const uint64_t hit = g_es_last_hit;
-    return g_es_on && g_es_hooked && hit != 0 && hit + 4 >= seq + 1;
-}
-/* the VR generator's pass 0 for `frame` alone, for the early block: the motion's live size, as mvfg_record reads it */
-static bool es_record(VkCommandBuffer cmd, uint64_t frame)
-{
-#if G6_VR
-    uint32_t words[3][8];
-    uint64_t in[22];
-    if (!g_fg_ready || !g_fgc_ok || g_fg_vr_gen92 || !mv_snapshot(words, in))
-        return false;
-    const uint32_t rw = (((words[0][2] & 0x3fffu) << 2) | (words[0][1] >> 30)) + 1u;
-    const uint32_t rh = ((words[0][2] >> 14) & 0x3fffu) + 1u;
-    if (rw < 640u || rw > FG_RW || rh < 360u || rh > FG_RH || !(g_fg_vr_wants || rw != FG_RW || rh != FG_RH))
-        return false; /* upstream's generator runs this block: its own pass 0 at the frame's end */
-    ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
-    ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
-    fg_push pc = {};
-    pc.seq = (uint32_t)(frame - 1u);
-    fg_run(cmd, true, 0, g_fg_set_snap, pc, rw, rh, rw, rh);
-    return true;
-#else
-    (void)cmd, (void)frame;
-    return false; /* only the VR generator has the tag-only pass 0 */
-#endif
-}
 
 /* the worker, in place of LSFG's Record: true when this block writes `gens` generated frames into output set target,
  * at times t0 (and t1) between the last real frame (0) and this one (1) */
@@ -1308,7 +1157,9 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     if (rw < 640u || rw > FG_RW || rh < 360u || rh > FG_RH)
         rw = FG_RW, rh = FG_RH;
     const bool sub = rw != FG_RW || rh != FG_RH;
-    const bool classic = g_fgc_ok && !g_fg_vr_gen92 && (g_fg_vr_wants || sub);
+    // The full-size TV path cannot consume an early VR snapshot.
+    const bool classic = g_fgc_ok && (g_fg_vr_wants && vr_profile_qssr(g_vr_profile) ||
+                                     (!g_fg_vr_gen92 && (g_fg_vr_wants || sub)));
     if (!classic)
         rw = FG_RW, rh = FG_RH;
     {
@@ -1323,19 +1174,21 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         s_said = now;
     }
     g_fg_block_classic = classic;
+    g_vr_fg_block = vr_fg_block(g_vr_fg_block, g_fg_vr_wants, classic, rw, rh);
+    if (g_vr_fg_path != VR_FG_4K)
+    {
+        static int last_path = -1;
+        if (last_path != g_vr_fg_block)
+            flog(VIVR_DIR "ps5-worker.txt", "stereo: %s, live motion %ux%u, source 3840x2160\n",
+                 g_vr_fg_block == VR_FG_DIRECT ? "DIRECT eye interpolation, no flat resolves" :
+                 g_vr_fg_block == VR_FG_1440 ? "2560x1440 intermediates" : "4K fallback", rw, rh);
+        last_path = g_vr_fg_block;
+    }
 #else
     const bool classic = false;
     const uint32_t rw = FG_RW, rh = FG_RH;
 #endif
-    if (classic && es_early(seq))
-    {
-        pc.stale |= 4u; /* the early snapshot copied frame seq+1's motion + depth before PSSR: only its tag's flags */
-        fg_run(cmd, classic, 0, g_fg_set_snap, pc, 8, 8, rw, rh);
-        pc.stale &= ~4u;
-        g_es_early_blocks++;
-    }
-    else
-        fg_run(cmd, classic, 0, g_fg_set_snap, pc, rw, rh, rw, rh); /* frame seq+1's motion + depth into its slot */
+    fg_run(cmd, classic, 0, g_fg_set_snap, pc, rw, rh, rw, rh); /* native VI depth and motion */
     blk_stage(BLK_SNAP);
     const bool can = g_fg_last_seq == seq - 1 && count >= 1;
     g_fg_last_seq = seq;
@@ -1353,16 +1206,36 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         g_fg_stab_blocks++;
         g_fg_stab_fresh += !hist;
     }
+#if G6_VR
+    // A native pair needs depth and HUD detection, but no temporal
+    // scatter, pyramid or colour resolve. Only the VR consumer sees it.
+    if (g_vr_native_block)
+        gens = pc.ntimes = 0;
+#endif
     fg_run(cmd, classic, 1, g_fg_set_prep, pc, rw, rh, rw, rh);
     blk_stage(BLK_PREP);
-    fg_run(cmd, classic, 2, g_fg_set_scatter, pc, rw, rh, rw, rh);
-    fg_run(cmd, classic, 3, g_fg_set_scatter2, pc, rw, rh, rw, rh);
+    if (gens)
+    {
+        fg_run(cmd, classic, 2, g_fg_set_scatter, pc, rw, rh, rw, rh);
+        fg_run(cmd, classic, 3, g_fg_set_scatter2, pc, rw, rh, rw, rh);
+    }
     blk_stage(BLK_SCATTER);
     for (uint32_t h = 0; h < gens; h++)
         fg_pyramid(cmd, classic, pc, rw, rh, h);
     blk_stage(BLK_PYRAMIDS);
     /* pass 7: one invocation on the first resolve's set (its frames A and B) -> tags.tag[3] for both resolves */
-    if ((pc.hud_mask & 1u) && !FG_PROF(8))
+    unsigned resolves = gens, out_w = FG_OW, out_h = FG_OH;
+    bool direct = false;
+#if G6_VR
+    direct = g_vr_fg_block == VR_FG_DIRECT;
+    resolves = vr_fg_resolves(g_vr_fg_block, gens);
+    if (g_vr_fg_block == VR_FG_1440)
+    {
+        out_w = 2560;
+        out_h = 1440;
+    }
+#endif
+    if (direct || ((pc.hud_mask & 1u) && !FG_PROF(8)))
     {
         /* upstream's twice: half_ 0 - one invocation: the votes' reset and, unless the boxes are always on (bit 4),
          * the minimap / compass check; half_ 1 - the HUD elements' votes, one grid point per invocation
@@ -1377,11 +1250,11 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     }
     if (g_fg_test_noresolve && !classic)
         pc.hud_mask |= 8u;
-    for (uint32_t g = 0; g < gens; g++)
+    for (uint32_t g = 0; g < resolves; g++)
     {
         pc.t = g == 0 ? pc.t0 : pc.t1;
         pc.half_ = g;
-        fg_run(cmd, classic, 6, fg_resolve_set((uint32_t)(count % 3), g, target & 1u), pc, FG_OW, FG_OH, rw, rh);
+        fg_run(cmd, classic, 6, fg_resolve_set((uint32_t)(count % 3), g, target & 1u), pc, out_w, out_h, rw, rh);
     }
     /* the Guard after the resolves (its scratch is the keys buffer: the resolves have read it, pass 1 clears it again);
      * upstream's generator only (the VR one has no pass 8) */

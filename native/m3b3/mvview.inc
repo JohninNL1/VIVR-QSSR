@@ -112,10 +112,25 @@ static uint64_t apply(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t
 }
 #endif
 
+// Single writer for both descriptor publication and QSSR's use of the
+// snapshot. An overlapping call must not change another call's inputs.
+static uint32_t g_mv_publishing;
+static uint64_t g_mv_overlaps;
+struct mv_publish_scope
+{
+    ~mv_publish_scope() { __atomic_store_n(&g_mv_publishing, 0u, __ATOMIC_RELEASE); }
+};
+
 /* in place of the fallback upscaler's apply(result, upscaler, inputs): it takes no float arguments (its first
  * use of xmm0 is a load), so forwarding the six integer registers is the whole call */
 static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
 {
+    if (__atomic_exchange_n(&g_mv_publishing, 1u, __ATOMIC_ACQUIRE))
+    {
+        __atomic_add_fetch(&g_mv_overlaps, 1ull, __ATOMIC_RELAXED);
+        return ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
+    }
+    mv_publish_scope scope;
     if (mv_plausible(c))
     {
         const volatile uint64_t *q = (const volatile uint64_t *)(uintptr_t)c;
@@ -204,20 +219,19 @@ static bool mv_install_hook(void)
 {
     const uint64_t active = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
     const uint64_t vptr = mv_plausible(active) ? *(volatile uint64_t *)(uintptr_t)active : 0;
-    const bool is_pssr = (vptr == MV_VT_PSSR);
     const bool is_fb = (vptr == MV_VT_FALLBACK);
-    if (!is_pssr && !is_fb)
+    if (!is_fb || active != MV_OBJ_FALLBACK)
     {
         flog(VIVR_DIR "ps5-worker.txt", "mvview: active upscaler %#llx has unknown vptr %#llx: refusing to hook\n",
              (unsigned long long)active, (unsigned long long)vptr);
         return false;
     }
-    const uint64_t slot = is_pssr ? MV_APPLY_SLOT_PSSR : MV_APPLY_SLOT;
-    const uint64_t expected = is_pssr ? MV_APPLY_ORIG_PSSR : MV_APPLY_ORIG;
+    const uint64_t slot = MV_APPLY_SLOT;
+    const uint64_t expected = MV_APPLY_ORIG;
     const uint64_t cur = *(volatile uint64_t *)(uintptr_t)slot;
     flog(VIVR_DIR "ps5-worker.txt",
          "mvview: active upscaler %#llx (%s, vptr %#llx), apply slot %#llx -> %#llx (expected %#llx)\n",
-         (unsigned long long)active, is_pssr ? "PSSR" : "the fallback",
+         (unsigned long long)active, "the fallback",
          (unsigned long long)vptr, (unsigned long long)slot, (unsigned long long)cur,
          (unsigned long long)expected);
     if (cur != expected)
@@ -232,7 +246,7 @@ static bool mv_install_hook(void)
     *(volatile uint64_t *)(uintptr_t)slot = (uint64_t)(uintptr_t)&mv_apply_hook;
     const int back = mprotect((void *)(uintptr_t)page, 0x4000, 0x1 /* PROT_READ: RELRO back */);
     flog(VIVR_DIR "ps5-worker.txt", "mvview: %s apply hooked (slot now %#llx; RELRO back rc %d)\n",
-         is_pssr ? "PSSR" : "fallback", (unsigned long long)*(volatile uint64_t *)(uintptr_t)slot, back);
+         "fallback", (unsigned long long)*(volatile uint64_t *)(uintptr_t)slot, back);
     return true;
 }
 

@@ -129,7 +129,7 @@ per-variant frame-rate measurement is recorded.
 **Status:** `fps-40` was reported "applied at launch" on a PS5 Pro 13.00 (e458564); the 40 fps cadence itself was not
 confirmed, and the variant notes still mark "Full refresh" and "Locked 40" **Untested**.
 
-### QSSR 40→120 on base PS5 13.60 (fps-vr40, fps-vr40-tv)
+### QSSR 40 fps game timing on base PS5 13.60 (fps-vr40, fps-vr40-tv)
 
 **Why.** Merely advancing the unpatched game to 40 fps can run the world too fast. The existing
 flat 40 lock changes the TV flip interval at three sites. VR instead uses the PS VR2's own
@@ -151,7 +151,7 @@ the headset limiter. If PS Patch System already requests forced TV 120 Hz, the s
 matches the complete VI-Patch XML. That setting does not prove the TV accepted 120 Hz. Keep it
 off for testing. External frame-rate entries can conflict, so VIVR checks ownership of all seven sites.
 The module checks the loader's applied-patch list for this process and the live frame-time data word.
-If either check fails, it keeps 30→60 pacing. No mid-game writes or automatic TV mode changes are needed.
+If either check fails, the game cap falls back to 30 and preserves the generation choice. No mid-game writes or automatic TV mode changes are needed.
 The 25 ms target and simulation speed still require a console test.
 
 ## PSSR off (pssr-off)
@@ -439,6 +439,39 @@ Risk: a PS Patch System resolution entry on the same site writes after us and wi
 
 **Status:** 1116p untested on a base PS5 when added (6502e75); the others shipped without a per-resolution benchmark.
 The HUD-on-motion artefact at exactly 1080p is the reason 1080p is not the base-PS5 VR default.
+
+### Separate scene and output sizes for QSSR
+
+The original resolution entries changed both scale fields together. On the base PS5, the first 1116p test
+therefore exposed a 1984 × 1116 target and two 248 × 140 dispatch grids. Allocating a separate 1440p
+destination would have left too little memory for Hmd2.
+
+In 01.002.001, VA `0x2afc120` calls the dimension getters in slots 11 and 12. They read the two
+scale floats independently. The QSSR variants reuse the checked 21-byte write at `0x066eadc0`
+(`c78790000000 <input> c78794000000 <output> c3`, little-endian floats). DEV.6 defaults to
+1116/2160 and 1440/2160 at 30 game fps and 720/2160 and 1440/2160 at 40.
+For the independently selectable 1080p target, `res-qssr-900hd` combines `5555d53e` and
+`0000003f` at the same checked site. Expect 200 × 113 and 240 × 135 groups.
+This keeps a 900p input without the 1440p output cost or the known 1080p input HUD alias.
+Hardware acceptance remains open. DEV.6 omits the Pro and PSSR presets from the generated patch
+list and retains the compatibility patch that disables PSSR.
+The sharper option uses 900/2160 and 1440/2160 (`res-qssr-900`, floats `5555d53e` and `abaa2a3f`).
+It targets a 200 × 113 render grid and 320 × 180 resolve grid.
+DEV.4 missed the 25 ms target with 900p input, averaging 33.9 ms in first person.
+The new `res-qssr-720x2` combines `abaaaa3e` (720/2160) and `abaa2a3f` (1440/2160)
+at the same checked site. The expected grids are 160 × 90 and 320 × 180. The existing 720p
+option would also reduce output to 1080p. This separate choice retains the 1440p scene target
+and reduces input pixels by 36% versus 900p. The 1440p post-processing cost remains.
+No new code area is used.
+The normal resolution patches retain identical input and output scales.
+
+On 2026-12-30 the 30→60 profile produced the expected 248 × 140 and 320 × 180 dispatch grids.
+The module verifies the live grid, output texture and view ownership before substituting the main
+resolve. A mismatch keeps the original game commands. Larger output surfaces can increase the cost
+of post-processing. Both 40 fps options with 1440p output reduce the VR TileHeap from 4700 to 4636 MiB.
+Six eye slots left 176 MiB after 1440p reconstruction on the base PS5. A seventh costs 41 MiB.
+The smaller heap protects the 160 MiB headset reserve at the cost of less streaming headroom.
+Check for allocation failures during traversal.
 
 ## No vignette (vignette-off)
 

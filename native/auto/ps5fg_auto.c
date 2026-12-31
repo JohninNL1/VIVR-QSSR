@@ -36,6 +36,8 @@
 #include <ps5/klog.h>
 
 #include "../vivr_dir.h"
+#include "../m3b3/qssr_profile.h"
+int64_t sceKernelGetDirectMemorySize(void);
 #include "../vivr_dirs.inc"
 
 #define TITLE_ID "PPSA38500"
@@ -366,6 +368,10 @@ static void *sensors_thread(void *arg) {
 }
 
 int main(void) {
+    if (!vr_profile_can_arm(kernel_get_fw_version(), sceKernelGetDirectMemorySize())) {
+        notify("VIVR QSSR requires a base PS5 on firmware 13.60.");
+        return 1;
+    }
     vivr_dirs(); /* VIVR_DIR and the FM radio's marker (vivr_dirs.inc) */
     proc_set_name(AUTO_PROC_NAME); /* listed (and endable) in a payload manager; how a newer launcher finds this one */
     signal(SIGPIPE, SIG_IGN); /* the sender of this payload may disconnect at any time */
@@ -468,7 +474,8 @@ int main(void) {
             if (loaded && !healthy) {
                 /* generation switched off in the menu (gens0): no generated frames is expected, so judge the session
                  * by real frames - the module still counts them, and a bring-up crash still leaves the guard */
-                const int gen_off = exists(VIVR_DIR "ps5-fg-gens0");
+                const int gen_off = exists(VIVR_DIR "ps5-fg-gens0") ||
+                                    file_has(LOADER_LOG, ", generation off\n");
                 const long n = gen_off ? run_flips() : run_generated();
                 if (n >= HEALTHY_GEN) {
                     healthy = 1;

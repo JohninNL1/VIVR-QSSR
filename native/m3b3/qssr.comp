@@ -3,38 +3,69 @@
 // Runs inside VI's fallback apply. Preserve the game's compressed sampling
 // descriptors, and give QSSR plain, single-level linear planes.
 layout(local_size_x=8,local_size_y=8) in;
-layout(push_constant) uniform Params { uint phase, slot; } pc;
+layout(push_constant) uniform Params { uint phase, slot, width, height, proofAt; } pc;
 layout(set=0,binding=0) uniform texture2D motionTex;
 layout(set=0,binding=1) uniform texture2D depthTex;
 layout(set=0,binding=2) uniform texture2D sceneTex;
-layout(set=0,binding=3,rgba16f) uniform writeonly image2D target;
-layout(set=0,binding=4) uniform sampler2D reconstructed;
-layout(std430,set=0,binding=5) buffer Planes {
-    uvec2 color[921600];
-    uint motion[921600];
-    float depth[921600];
-    uvec2 result[2073600];
-    uvec4 proof[8];
+layout(set=0,binding=3) uniform texture2D resolved;
+layout(std430,set=0,binding=4) buffer Planes {
+    uint words[]; // half4 color, half2 motion, float depth, then slot probes
 } q;
+// The late MOTION pass owns the rest of this shared buffer.
+layout(std430,set=0,binding=5) buffer Check { uint tag[]; } checkData;
+// Only until the next snapshot. Retain the game's original reversed
+// depth as float bits. Recovering it from 1-z would lose far precision.
+layout(std430,set=0,binding=6) writeonly buffer Early { uvec2 px[]; } early;
 
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    uint at=pc.proofAt+16u*pc.slot;
     if (pc.phase==0u) {
-        uint i=uint(p.y*1280+p.x);
+        if (uint(p.x)>=pc.width || uint(p.y)>=pc.height) return;
+        uint i=uint(p.y)*pc.width+uint(p.x), n=pc.width*pc.height;
         vec2 mv=texelFetch(motionTex,p,0).xy;
         float z=texelFetch(depthTex,p,0).r;
         vec4 c=texelFetch(sceneTex,p,0);
-        q.depth[i]=z>=0. && z<=1. ? 1.-z : 1.;
-        q.motion[i]=all(lessThan(abs(mv),vec2(4000.))) ? packHalf2x16(mv) : 0u;
-        q.color[i]=uvec2(packHalf2x16(c.rg),packHalf2x16(c.ba));
+        // The game's no-motion marker is not a damaged vector. Count
+        // implausible samples once per 8x8 block, before sanitizing.
+        bool validZ=z>=0. && z<=1.;
+        bool validMV=dot(mv,mv)<=16000000.;
+        bool marker=all(equal(mv,vec2(-10000.)));
+        if (gl_LocalInvocationIndex==0u && (!validZ || (!validMV && !marker)))
+            atomicAdd(q.words[at+2u],1u);
+        uint packedMV=validMV ? packHalf2x16(mv) : 0u;
+        early.px[i]=uvec2(packedMV,floatBitsToUint(validZ ? z : 0.));
+        q.words[3u*n+i]=floatBitsToUint(validZ ? 1.-z : 1.);
+        q.words[2u*n+i]=packedMV;
+        q.words[2u*i]=packHalf2x16(c.rg);
+        q.words[2u*i+1u]=packHalf2x16(c.ba);
     } else {
-        // The game still owns its 4K scene target and subsequent post effects.
-        vec2 uv=(vec2(p)+.5)/vec2(3840,2160);
-        vec3 c=textureLod(reconstructed,uv,0.).rgb;
-        if (all(equal(p,ivec2(1920,1080))))
-            q.proof[pc.slot]=uvec4(1u,floatBitsToUint(c));
-        if (any(isnan(c)) || any(isinf(c)))
-            c=texelFetch(sceneTex,p/3,0).rgb;
-        imageStore(target,p,vec4(c,1.));
+        if (pc.phase == 2u) {
+            uint j = uint(p.y*8+p.x), n = pc.width*pc.height;
+            uvec2 pos = ((uvec2(p)*2u+1u)*uvec2(pc.width,pc.height))/16u;
+            uint i = pos.y*pc.width + pos.x;
+            checkData.tag[32u+2u*j] = q.words[3u*n+i];
+            checkData.tag[33u+2u*j] = q.words[2u*n+i];
+        }
+        if (any(notEqual(p,ivec2(0)))) return;
+        // QSSR writes the game's own FP16 target. Read a single texel
+        // through its matching SRV after the completion barrier.
+        vec3 c=texelFetch(resolved,textureSize(resolved,0)/2,0).rgb;
+        // Publish only after the conversion barrier. The proof slot is
+        // CPU-initialized once per use, then recycled for RGB readback.
+        uint frame=q.words[at+1u], bad=q.words[at+2u];
+        uint samples=((pc.width+7u)/8u)*((pc.height+7u)/8u);
+        checkData.tag[23]=uint(checkData.tag[19]==frame);
+        checkData.tag[16]++;
+        checkData.tag[17]=pc.width;
+        checkData.tag[18]=pc.height;
+        checkData.tag[19]=frame;
+        checkData.tag[20]=bad;
+        checkData.tag[21]=q.words[at+3u];
+        checkData.tag[22]=(samples+899u)/900u;
+        q.words[at]=1u;
+        q.words[at+1u]=floatBitsToUint(c.r);
+        q.words[at+2u]=floatBitsToUint(c.g);
+        q.words[at+3u]=floatBitsToUint(c.b);
     }
 }

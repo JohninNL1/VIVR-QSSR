@@ -157,7 +157,7 @@ static bool menu_screen_120(void)
  * (mx_build_rows, mx_pad). ---- */
 #define MX_LIST VIVR_DIR "ps5-fg-xml-list.txt"
 #define MX_PSP_SETTINGS "/data/user/patches/xml_prospero/!_settings.xml"
-#define MX_MAX 64
+#define MX_MAX 80 /* same as user_patches.inc UP_MAX */
 #define MX_FIT 7 /* entries on one screen; more than that: MX_PER a screen and "More patches" */
 #define MX_PER 6
 struct mx_entry
@@ -264,7 +264,7 @@ static bool mx_psp_apply(bool have);
 /* the payload's list -> g_mx (the worker, once) */
 static void mx_load(void)
 {
-    static char buf[48 * 1024];
+    static char buf[MX_MAX * 768];
     g_mx_n = 0;
     const ssize_t got = menu_read_file(MX_LIST, buf, sizeof(buf));
     const float hw = (float)(MD_W - 2 * MD_L);
@@ -375,6 +375,17 @@ static bool vrp_status(const char *buf)
             : strstr(buf, "no PS VR2") != nullptr ? "This launch: flat, no headset connected"
             : strstr(buf, "not marked") != nullptr ? "This launch: flat, send vr-enable.elf"
                                                   : "This launch: flat, VR is off";
+#if G6_VR
+    if (vr_profile_qssr(g_vr_profile))
+    {
+        const int status = __atomic_load_n(&g_vr_q_status, __ATOMIC_ACQUIRE);
+        static char active[64];
+        if (status == VR_Q_ACTIVE)
+            snprintf(active, sizeof(active), "QSSR active  %uP → %uP", g_vr_scene.ih, g_vr_scene.oh);
+        s = status == VR_Q_ACTIVE ? active :
+            status == VR_Q_TAA ? "This launch: game TAA (QSSR unavailable)" : "This launch: waiting for QSSR";
+    }
+#endif
     if (strcmp(s, g_md_vrp_status) == 0)
         return false;
     snprintf(g_md_vrp_status, sizeof(g_md_vrp_status), "%s", s);
@@ -586,12 +597,13 @@ static void menu_refresh(void)
     g_ival[IT_PRESET] = shown >= 0 ? shown : n;
 #if G6_VR
     g_ival[IT_VRGPRESET] = mvr_gpreset();
+    g_ival[IT_VRQFPS] = g_ival[IT_VRPROFILE] == VR_QSSR_40;
 #endif
     md_state s = {};
     for (int id = 0; id < IT_COUNT; id++)
         s.v[id] = g_ival[id];
     s.hdr = menu_hdr_now();
-    s.pro = g_menu_model == 2;
+    s.pro = false; /* DEV.6 base PS5 */
 #if G6_VR
     s.no_headset = !vr_hmd_present();
     s.vr_pssr_launch = g_vr_pssr_launch;
@@ -809,7 +821,11 @@ struct mvr_num
 };
 #define MVR_RES_FLAG VIVR_DIR "ps5-fg-vr-res" /* the VR render resolution (native/one/patches.inc gp_vr_res) */
 static const mvr_num MVR_NUM[] = {
-    {IT_VRPROFILE, VR_PROFILE_FLAG, VR_STOCK, VR_PROFILE_COUNT, {VR_STOCK, VR_60, VR_QSSR_60, VR_QSSR_40}},
+    {IT_VRQGEN, VR_GEN_FLAG, VR_GEN_DEFAULT, 3, {VR_GEN_OFF, VR_GEN_BLEND, VR_GEN_WARP}},
+    {IT_VRQRENDER, VR_RENDER_FLAG, 0, 4, {0, 720, 900, 1116}},
+    {IT_VRQTARGET, VR_TARGET_FLAG, 1440, 2, {1440, 1080}},
+    {IT_VR40FG, VR_40_FG_FLAG, VR_FG_1440, 3, {VR_FG_4K, VR_FG_1440, VR_FG_DIRECT}},
+    {IT_VRPROFILE, VR_PROFILE_FLAG, VR_PROFILE_DEFAULT, VR_PROFILE_COUNT, {VR_STOCK, VR_60, VR_QSSR_60, VR_QSSR_40}},
     {IT_VRSHARP, VR_SHARP_FLAG, VR_SHARP_DEFAULT, 4, {0.0f, 0.35f, 0.7f, 1.0f}},
     {IT_VRLIFT, VR_GAMMA_FLAG, VR_GAMMA_DEFAULT, 4, {1.0f, 1.2f, 1.4f, 1.7f}},
     {IT_VRWHITE, VR_WHITE_FLAG, VR_WHITE_DEFAULT, 5, {100.0f, 150.0f, 200.0f, 300.0f, 400.0f}},
@@ -950,8 +966,7 @@ static void mvr_gpreset_apply(int k)
     g_ival[IT_VRRTSUN] = MVR_GPRESETS[k].sun;
     g_ival[IT_VRBVH] = MVR_GPRESETS[k].bvh;
 }
-/* Reset to defaults: a Pro's BALANCED (a base PS5's render resolution AUTO), draw distance FULL, volumetrics and GPU
- * headroom AUTO - the VR graphics page's rows */
+/* Reset the base profile, resolution, generation and graphics controls together. */
 static void mvr_graphics_reset(void)
 {
     if (g_menu_model == 2)
@@ -960,7 +975,10 @@ static void mvr_graphics_reset(void)
     {
         g_ival[IT_VRPUPS] = 0;
         g_ival[IT_VRPRES] = 0;
-        g_ival[IT_VRPROFILE] = VR_STOCK;
+        g_ival[IT_VRPROFILE] = VR_PROFILE_DEFAULT;
+        g_ival[IT_VRQGEN] = VR_GEN_DEFAULT;
+        g_ival[IT_VRQRENDER] = g_ival[IT_VRQTARGET] = 0;
+        g_ival[IT_VR40FG] = VR_FG_1440;
     }
     g_ival[IT_DRAWDIST] = 0;
     g_ival[IT_VRPVOL] = 0;
@@ -987,6 +1005,8 @@ static void mvr_read(void)
         const int n = sw_text(r.path, t, sizeof(t));
         g_ival[r.id] = mvr_index(n > 0 ? strtof(t, nullptr) : mvr_dflt(r), r.v, r.n);
     }
+    if (g_ival[IT_VRQRENDER] == 3 && g_ival[IT_VRQTARGET] == 1)
+        g_ival[IT_VRQTARGET] = 0; // same priority as vr_scene_for for conflicting manual settings
     /* the Upscaler from the switch: PSSR while it holds a PSSR value (a saved 50 is the 52 % rung, as
      * native/one/patches.inc reads it) */
     if (g_ival[IT_VRPPSSR] == MD_IT[IT_VRPPSSR].nvals && sw_text(MVR_RES_FLAG, t, sizeof(t)) > 0 &&
@@ -2241,6 +2261,8 @@ static void menu_input(uint32_t b, uint64_t now)
     {
         if (page == MD_XML_PAGE)
             go_to(2, md_row_of(2, IT_XML));
+        else if (page == MD_QSSR_PAGE)
+            go_to(11, md_row_of(11, IT_VRQSET));
         else if (page == 12) /* Pro settings: from VR graphics */
             go_to(11, md_row_of(11, IT_VRPROSET));
         else if (page == 11) /* VR graphics: from the main page in the headset, from VR settings without it */
@@ -2289,6 +2311,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(page == 0 ? 11 : 7, 0);
         else if (id == IT_VRGFX && go)
             go_to(11, 0);
+        else if (id == IT_VRQSET && go)
+            go_to(MD_QSSR_PAGE, 0);
         else if (id == IT_VRPROSET && go)
             go_to(12, 0);
         else if (id == IT_DISCOK && (pressed & MB_CROSS))
@@ -2366,6 +2390,12 @@ static void menu_input(uint32_t b, uint64_t now)
 #if G6_VR
         if (id == IT_VRPUPS)
             mvr_upscaler_picked(next);
+        else if (id == IT_VRQFPS)
+            g_ival[IT_VRPROFILE] = next ? VR_QSSR_40 : VR_QSSR_60;
+        else if (id == IT_VRQRENDER && next == 3)
+            g_ival[IT_VRQTARGET] = 0;
+        else if (id == IT_VRQTARGET && next == 1 && g_ival[IT_VRQRENDER] == 3)
+            g_ival[IT_VRQRENDER] = 2;
 #endif
     }
     g_menu_values++;
@@ -2565,6 +2595,7 @@ struct menu_pic
 };
 static menu_pic g_mpic = {nullptr, {}, {}, {}, -1, -1}; /* the menu */
 static menu_pic g_spic = {nullptr, {}, {}, {}, -1, -1}; /* the stats overlay */
+static volatile bool g_mstat_pairs;
 static volatile int g_mstat_real = -1, g_mstat_gen = -1; /* fps for the status chips and the overlay; -1 measuring */
 static volatile uint32_t g_mstat_seq = 0;
 static uint64_t g_mstat_t = 0, g_mstat_real0 = 0, g_mstat_gen0 = 0;
@@ -2832,7 +2863,7 @@ static void stats_inproc(md_stats_view &v, char *why, size_t why_n)
 static void stats_sample(md_stats_view &v)
 {
     v.real_fps = g_mstat_real;
-    v.total_fps = g_mstat_real >= 0 && g_mstat_gen >= 0 ? g_mstat_real + g_mstat_gen : -1;
+    v.total_fps = g_mstat_pairs ? g_mstat_gen : g_mstat_real >= 0 && g_mstat_gen >= 0 ? g_mstat_real + g_mstat_gen : -1;
     v.cpu_c = v.gpu_c = v.cpu_pct = v.gpu_mhz = v.fan_pct = v.power_w = -1;
     char why[256] = "from the auto-launcher's readings";
     if (!stats_from_file(v))
@@ -2931,6 +2962,7 @@ static void *menu_thread(void *arg)
                 v.vals[i] = v.page == MD_XML_PAGE ? mx_row_val(i) : id >= 0 && id < IT_COUNT ? g_ival[id] : 0;
             }
             v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
+            v.stereo_rate = g_mstat_pairs;
             v.pro = g_menu_model == 2;
             v.pssr = pssr;
             v.vr = vr_panel;
@@ -3034,6 +3066,17 @@ static void menu_status(uint64_t real_flips, uint64_t gen_shown)
         return;
     }
     const uint64_t now = tsc();
+#if G6_VR
+    const bool pairs = g_vr_profile && g_vr_output;
+    if (pairs != g_mstat_pairs)
+    {
+        g_mstat_pairs = pairs;
+        g_mstat_t = 0;
+        g_mstat_real = g_mstat_gen = -1;
+    }
+    if (pairs)
+        gen_shown = __atomic_load_n(&g_vr_unique, __ATOMIC_RELAXED);
+#endif
     if (!g_mstat_t)
     {
         g_mstat_t = now, g_mstat_real0 = real_flips, g_mstat_gen0 = gen_shown;
@@ -3057,7 +3100,7 @@ static void menu_install(void)
 {
     const int64_t dms = sceKernelGetDirectMemorySize();
     g_menu_dms_mib = dms >> 20;
-    g_menu_model = dms < (INT64_C(8) << 30) ? 0 : dms < (INT64_C(13056) << 20) ? 1 : 2; /* as native/one/patches.inc */
+    g_menu_model = 1; /* base-only launcher and loader */
     menu_read_switches();
     g_menu_facts_hdr = menu_hdr_now(), g_menu_facts_120 = menu_screen_120();
     mpad_lock();

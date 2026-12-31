@@ -35,7 +35,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.3.0-ALPHA.1" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
+#define MD_VERSION "V0.3.0" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -123,6 +123,12 @@ enum
     IT_VRPPRONE,
     IT_VRPHEAD,
     IT_VRPROFILE, /* FW 13.60 base PS5 */
+    IT_VRQSET,
+    IT_VRQFPS,
+    IT_VRQGEN,
+    IT_VRQRENDER,
+    IT_VRQTARGET,
+    IT_VR40FG,
     IT_VRPUPS,  /* the VR upscaler, TAA / PSSR (a PS5 Pro): which of the next two rows the page shows (menu.inc
                  * mvr_upscaler_picked) */
     IT_VRPRES,  /* the VR render resolution with TAA: /data/vivr/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc
@@ -200,7 +206,8 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 16 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals */
+#define MD_QSSR_PAGE 16
+#define MD_PAGES 17 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals, 16 QSSR */
 #define MD_PERIPH_PAGE 15
 #define MD_DISC_PAGE 13
 #define MD_AIM_PAGE 14
@@ -355,8 +362,20 @@ static const md_item MD_IT[IT_COUNT] = {
      "Stand still and double-tap Circle to lie down; again\nto get up.", false, true},
     {"▦", "GPU headroom", 3, {"AUTO", "OFF", "ON", "MIXED"},
      "Lowers RT shadows, shadow maps and reflections; BVH\ntoo without PSSR. AUTO: on, off at QUALITY.", false, true},
-    {"▦", "VR profile", VR_PROFILE_COUNT, {"STOCK", "60 FPS", "QSSR 30→60", "QSSR 40→120", "OTHER"},
+    {"▦", "VR profile", VR_PROFILE_COUNT, {"STOCK", "60 FPS", "QSSR 30→60", "QSSR 40→60", "OTHER"},
      "", false, true},
+    {"▦", "QSSR settings", 0, {},
+     "Game FPS, frame generation and both resolutions.\nClose and relaunch the game to apply changes.", false, false},
+    {"▦", "Game FPS", 2, {"30", "40"},
+     "Real game frames per second. 40 uses the built-in\ntiming patch. The TV keeps its refresh rate.", false, true},
+    {"▦", "Frame generation", 3, {"OFF", "BLEND 60", "WARP 60", "OTHER"},
+     "", false, true},
+    {"▦", "Render resolution", 4, {"AUTO", "720P", "900P", "1116P", "OTHER"},
+     "", false, true},
+    {"▦", "QSSR target", 2, {"1440P", "1080P", "OTHER"},
+     "Scene resolution before post effects and HUD.\n1080P output takes up to 900P input.", false, true},
+    {"▦", "Stereo path", 3, {"4K", "1440P", "DIRECT", "OTHER"},
+     "4K or 1440P intermediate. DIRECT generates each\neye from the real frames. Restart to apply.", false, true},
     {"▦", "Upscaler", 2, {"TAA", "PSSR"},
      "TAA: the game's own upscaling. PSSR (Pro default): AI\nupscaling, with live render resolution switches.", false, true},
     {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1116P", "1080P", "720P", "OTHER"},
@@ -488,12 +507,26 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             it.help = s.save_help ? s.save_help : "";
         else if (id == IT_VRPROFILE)
         {
-            if (v == VR_QSSR_40)
-                it.help = "720P, 40 real + 80 generated at 120 Hz. Adds the\n40 FPS patch on restart. No TV setting needed.";
-            else if (v == VR_QSSR_60 || v == VR_60)
-                it.help = "720P, 30 real + 30 generated at 120 Hz. Each pair\nlasts two refreshes. Restart the game to apply.";
-            else
-                it.help = "STOCK uses your saved VR settings. Both QSSR\nprofiles use the same module. Restart to apply.";
+            if (s.v[IT_VRQGEN] == VR_GEN_OFF)
+            {
+                it.vals[VR_QSSR_60] = "QSSR 30→30";
+                it.vals[VR_QSSR_40] = "QSSR 40→40";
+            }
+            it.help = vr_profile_qssr(v) ? "Game FPS → new stereo pairs per second.\nAdjust both in QSSR settings below."
+                    : v == VR_60 ? "1116P, game at 30 FPS with interpolation to 60.\nRestart the game to apply."
+                                 : "STOCK uses your saved VR settings.\nChoose QSSR here to see its settings.";
+        }
+        else if (id == IT_VRQGEN)
+            it.help = v == VR_GEN_OFF ? (s.v[IT_VRPROFILE] == VR_QSSR_40 ?
+                      "40 game frames, 40 stereo pairs per second.\nNo motion interpolation." :
+                      "30 game frames, 30 stereo pairs per second.\nNo motion interpolation.")
+                    : v == VR_GEN_WARP ? "Experimental. Warp one frame and fill gaps from\nthe other. Check for holes and edge shimmer."
+                                       : "Combine both frames using motion and depth.\nTarget 60 new stereo pairs per second.";
+        else if (id == IT_VRQRENDER)
+        {
+            it.vals[0] = s.v[IT_VRPROFILE] == VR_QSSR_40 ? "AUTO 720P" :
+                         s.v[IT_VRQTARGET] == 1 ? "AUTO 900P" : "AUTO 1116P";
+            it.help = "Internal resolution before QSSR. Lower values\nreduce game work. 1116P needs a 1440P target.";
         }
         else if (id == IT_VRGPRESET)
             it.help = MD_VRGPRESET_HELP[v >= 0 && v <= 4 ? v : 4];
@@ -521,7 +554,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             it.help = id == IT_VRGFX
                           ? "Render resolution, draw distance, volumetrics and\nGPU headroom for VR. Next VR launch."
                       : id == IT_VRGRESET
-                          ? "Cross: render resolution AUTO, full draw distance,\nvolumetrics and headroom AUTO."
+                          ? "Restore QSSR 40→60, BLEND 60 and AUTO resolution.\nFull draw distance, AUTO volumetrics and headroom."
                           : "In VR only (Graphics' is for the TV). AUTO: 1116P\non a base PS5.";
         g_md_rows[page][i] = it;
         g_md_rowid[page][i] = id;
@@ -554,8 +587,7 @@ static void md_build_pages(const md_state &s)
         tuning[n++] = IT_LSFGHDR;
     tuning[n++] = IT_SAVE;
     const bool vr = G6_VR && s.v[IT_VR] != 0 && !s.no_headset;
-    /* the VR render resolution row of the Upscaler's list (both are /data/vivr/ps5-fg-vr-res: menu.inc MVR_NUM) */
-    const int vr_res = s.pro && s.v[IT_VRPUPS] == 1 ? IT_VRPPSSR : IT_VRPRES;
+    const int vr_res = IT_VRPRES;
     int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO}, np = 3;
     int gfx[MD_MAX_ITEMS], ng = 0;
     int vrs[MD_MAX_ITEMS], nvrs = 0;
@@ -563,8 +595,6 @@ static void md_build_pages(const md_state &s)
     /* Graphics: the TV's (a flat launch's) rows; the headset's are on VR graphics (11), where Graphics goes in VR */
     gfx[ng++] = IT_RES;
     gfx[ng++] = IT_DRAWDIST;
-    if (s.pro)
-        gfx[ng++] = IT_PROLOOK;
     if (vr)
     {
         /* the headset: VR profile owns the headset cadence. No TV Preset or Mode, no
@@ -593,25 +623,22 @@ static void md_build_pages(const md_state &s)
     vrs[nvrs++] = IT_VRPCLEAR;
     vrs[nvrs++] = IT_VRPEXPO;
     vrs[nvrs++] = IT_VRPHAZE;
-    /* VR graphics (11): a Pro's preset and Upscaler, the render resolution, the Pro settings with PSSR, then the game's
-     * and the VR set's rows that cost GPU time */
     int vgfx[MD_MAX_ITEMS], nvg = 0;
-    if (s.pro)
-    {
-        vgfx[nvg++] = IT_VRGPRESET;
-        vgfx[nvg++] = IT_VRPUPS;
-    }
+    const bool qssr = s.base_profile && vr_profile_qssr(s.v[IT_VRPROFILE]);
+    const bool path = qssr && s.v[IT_VRPROFILE] == VR_QSSR_40 && s.v[IT_VRQGEN] != VR_GEN_OFF &&
+                      s.v[IT_VRQTARGET] == 0 && (s.v[IT_VRQRENDER] == 0 || s.v[IT_VRQRENDER] == 1);
     if (s.base_profile)
         vgfx[nvg++] = IT_VRPROFILE;
+    if (qssr)
+        vgfx[nvg++] = IT_VRQSET;
+    static const int qrows[] = {IT_VRQFPS, IT_VRQGEN, IT_VRQRENDER, IT_VRQTARGET, IT_VR40FG};
+    md_page_set(MD_QSSR_PAGE, qrows, qssr ? (path ? 5 : 4) : 0, s);
     if (!vr_profile_select(s.base_profile, 1, s.v[IT_VRPROFILE]))
         vgfx[nvg++] = vr_res;
-    if (s.pro && s.v[IT_VRPUPS] == 1)
-        vgfx[nvg++] = IT_VRPROSET;
     vgfx[nvg++] = IT_DRAWDIST;
     vgfx[nvg++] = IT_VRPVOL;
     vgfx[nvg++] = IT_VRPHEAD;
     vgfx[nvg++] = IT_VRGRESET;
-    static const int PROSET[] = {IT_VRPROTIER, IT_VRRTSUN, IT_VRBVH};
     /* Headset refresh (90 Hz; its switch still works) is on no page, and the VR switch only on game patches without
      * the headset: in it, OFF would also make the next launch flat */
     md_page_set(1, tuning, n, s);
@@ -653,7 +680,7 @@ static void md_build_pages(const md_state &s)
     md_page_set(MD_PERIPH_PAGE, PERIPH, (int)(sizeof(PERIPH) / sizeof(PERIPH[0])), s);
     md_page_set(10, vrs, nvrs, s);
     md_page_set(11, vgfx, nvg, s);
-    md_page_set(12, PROSET, (int)(sizeof(PROSET) / sizeof(PROSET[0])), s);
+    md_page_set(12, nullptr, 0, s); /* retired Pro settings page */
     static const int DISC[] = {IT_DISC1, IT_DISC2, IT_DISC3, IT_DISCOK};
     md_page_set(MD_DISC_PAGE, DISC, (int)(sizeof(DISC) / sizeof(DISC[0])), s);
 
@@ -669,6 +696,8 @@ static void md_build_pages(const md_state &s)
     bool pending = false;
     for (int id = 0; id < IT_COUNT && !pending; id++)
         pending = MD_IT[id].restart && id != IT_VRGPRESET /* only its rows: a preset that just lowers PSSR is live */ &&
+                  (id != IT_VR40FG || path) && id != IT_VRQFPS &&
+                  (qssr || (id != IT_VRQRENDER && id != IT_VRQTARGET && id != IT_VRQGEN)) &&
                   s.v[id] != s_launch_v[id] && !(id == IT_VRPPSSR && md_pssr_live(s.v[id], s.vr_pssr_launch));
     g_md_restart_pending = pending;
 }
@@ -687,6 +716,7 @@ struct md_view
     int page; /* 0 the main page, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head */
     int sel;
     int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
+    bool stereo_rate;
     int real_fps, gen_fps;  /* < 0: still measuring */
     bool pro;              /* a PS5 Pro (menu.inc g_menu_model): the green PRO chip */
     int pssr;              /* the PSSR scale running in %, 0 = none (vr.inc g_vr_pssr_now): its chip */
@@ -1017,6 +1047,7 @@ static void md_render(uint16_t *cv, const md_view &v)
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
             v.page == MD_AIM_PAGE ? "VR AIM"
             : v.page == MD_PERIPH_PAGE ? "PERIPHERALS"
+            : v.page == MD_QSSR_PAGE ? "QSSR SETTINGS"
             : v.page == MD_DISC_PAGE ? "DISCLAIMER"
             : v.page == 12 ? "PRO SETTINGS"
             : v.page == 11 ? "VR GRAPHICS"
@@ -1052,9 +1083,9 @@ static void md_render(uint16_t *cv, const md_view &v)
             snprintf(s, sizeof(s), "-- REAL");
         chip(MD_CYAN, s, md_rgb{200, 230, 245});
         if (v.gen_fps >= 0)
-            snprintf(s, sizeof(s), "%d GEN", v.gen_fps);
+            snprintf(s, sizeof(s), v.stereo_rate ? "%d PAIRS" : "%d GEN", v.gen_fps);
         else
-            snprintf(s, sizeof(s), "-- GEN");
+            snprintf(s, sizeof(s), v.stereo_rate ? "-- PAIRS" : "-- GEN");
         chip(MD_MAG, s, md_rgb{245, 205, 235});
         if (v.vr) /* the headset shows the game */
             chip(green, "VR", green_ink);

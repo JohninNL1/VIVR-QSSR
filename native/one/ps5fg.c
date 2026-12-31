@@ -1038,6 +1038,10 @@ static void report_switches(void) {
 }
 
 int main(void) {
+    if (!vr_profile_can_arm(kernel_get_fw_version(), sceKernelGetDirectMemorySize())) {
+        notify("VIVR QSSR requires a base PS5 on firmware 13.60.");
+        return 1;
+    }
     (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
     vivr_dirs(); /* VIVR_DIR and the FM radio's marker (vivr_dirs.inc) */
     proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
@@ -1089,6 +1093,12 @@ int main(void) {
         out("armed by the auto-launcher: launch the game whenever you like\n");
     }
     const int m2 = m2inj_main();
+    if (m2 == 4) {
+        why("base PS5 memory check refused this launch");
+        out("VIVR requires a base PS5 on 13.60. No game changes made.\nps5-fg: done\n");
+        notify("VIVR requires a base PS5 on 13.60. No game changes made.");
+        return 1;
+    }
     if (m2 == 3) { /* m2inj: no profile - the firmware version could not be read (or a FW_REFUSE_UNKNOWN build) */
         const uint32_t fw = kernel_get_fw_version();
         char msg[160];

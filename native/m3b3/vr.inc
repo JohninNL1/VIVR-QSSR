@@ -78,6 +78,8 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_LOG_PREV VIVR_DIR "ps5-vr-prev.txt" /* the launch before's VR_LOG (set aside at the module's start) */
 #define VR_TAN_DEFAULT 1.1f /* 95 degrees wide; not yet compared in real VR mode */
 #define VR_GAME_PATCHES_FILE VIVR_DIR "ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
+enum { VR_Q_PENDING, VR_Q_TAA, VR_Q_ACTIVE };
+static int g_vr_q_status = VR_Q_PENDING; /* Only a retired slot with a finite sample counts as active. */
 static bool g_vr_profile_supported;
 static void vr_profile_init()
 {
@@ -86,11 +88,14 @@ static void vr_profile_init()
         return;
     const char *line = strstr(launch, "\nprofile ");
     int pid, mode;
-    unsigned fw;
-    if (!line || sscanf(line, " profile %d %u %d", &pid, &fw, &mode) != 3 || pid != getpid())
+    unsigned fw, render, target, gen;
+    if (!line || sscanf(line, " profile %d %u %d %u %u %u", &pid, &fw, &mode, &render, &target, &gen) != 6 ||
+        pid != getpid())
         return;
     g_vr_profile_supported = vr_profile_supported(fw, sceKernelGetDirectMemorySize());
     g_vr_profile = vr_profile_select(g_vr_profile_supported, strncmp(launch, "vr\n", 3) == 0, mode);
+    g_vr_scene = vr_scene_for(g_vr_profile, render, target);
+    g_vr_gen = vr_gen_for(g_vr_profile, gen);
     if (g_vr_profile == VR_QSSR_40)
     {
         /* Do not run 40 fps on a fixed 1/30 simulation step. The loader
@@ -101,8 +106,16 @@ static void vr_profile_init()
                              sscanf(state, "# pid %d", &owner) == 1 && owner == pid;
         const bool applied = current && (strstr(state, "\n" VR_40_ID "\n") || strstr(state, "\n" VR_40_TV_ID "\n"));
         g_vr_profile = vr_profile_confirm(g_vr_profile, applied, *GT_STEP == GT_STEP_PATCHED);
+        if (g_vr_gen != VR_GEN_OFF && g_vr_scene.ih == 720 && g_vr_scene.oh == 1440)
+        {
+            char path[16] = {};
+            int requested = VR_FG_1440;
+            if (sw_read_file(VR_40_FG_FLAG, path, sizeof(path)) > 0)
+                requested = (path[1] == 0 || path[1] == '\n' || path[1] == '\r') ? path[0] - '0' : VR_FG_4K;
+            g_vr_fg_path = vr_fg_path(g_vr_profile, g_vr_scene, requested, current && strstr(state, "\n" VR_720_X2_ID "\n"));
+        }
         if (g_vr_profile != VR_QSSR_40)
-            flog(VIVR_DIR "ps5-worker.txt", "QSSR 40: no verified game timing for this launch, using 30 -> 60\n");
+            flog(VIVR_DIR "ps5-worker.txt", "QSSR 40: no verified timing patch, using a 30 fps game cap\n");
     }
 }
 #define VR_MODE_90HZ UINT64_C(0x2000c)
@@ -430,6 +443,8 @@ extern "C" int32_t sceKernelGetModuleInfo(int32_t handle, vr_module_info *info);
 #define HMD2_REP_BEGIN 0x220d0u
 #define HMD2_REP_PREDICT 0x220e0u
 #define HMD2_REP_SET_PARAM 0x22110u
+// Ghostlight app/src/vr_exports_1360.h, sceHmd2ReprojectionSetRenderConfig.
+#define HMD2_REP_RENDER_CONFIG 0x22130u
 #define HMD2_ANCHOR 0x7c686u
 #define HMD2_ANCHOR_TEXT "Not Initialized"
 /* not an export: Hmd2's own module start, which opens /dev/hmd2_cmd + /dev/hmd2_imu once (step 0, VR-DESIGN.md §2),
@@ -478,6 +493,7 @@ static struct
     vr_size_align (*rep_qdisp)(void);
     int (*rep_init)(const void *, const void *);
     int (*rep_enable)(uint64_t);
+    int (*rep_config)(uint64_t, uint64_t, uint64_t);
     int (*rep_disable)(void);
     int (*rep_begin)(uint64_t);
     int (*rep_predict)(uint64_t, uint64_t *);
@@ -611,6 +627,7 @@ static VkPipeline g_vr_st_pipe = VK_NULL_HANDLE;
 static VkPipelineLayout g_vr_st_layout = VK_NULL_HANDLE;
 static VkDescriptorSetLayout g_vr_st_dsl = VK_NULL_HANDLE;
 static VkDescriptorSet g_vr_st_gen[2][2] = {}; /* [generation][output set] */
+static VkDescriptorSet g_vr_st_direct[2][3] = {}; /* generated time, current real frame % 3 */
 static VkDescriptorSet g_vr_st_real[3] = {};   /* [frame count % 3] */
 /* THE HUD PULLED INTO VIEW (vrstereo.comp hud_at). The game draws its whole UI into its own 3840x2160 RGBA8 layer
  * (premultiplied) and blends it onto the picture (upstream PR #138, idarius: found with its command-buffer probe). The
@@ -1207,9 +1224,13 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorType types[11] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB};
-    VkDescriptorSetLayoutBinding b[11] = {};
-    for (uint32_t i = 0; i < 11; i++)
+    bool direct = g_vr_fg_path == VR_FG_DIRECT;
+    // The direct variant reads B through binding 0, A through 11,
+    // the scatter keys through 12 and the three snapshots through 13.
+    const VkDescriptorType types[] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB, CS, SB, SB};
+    static_assert(FG_WRITER_MAX >= 14);
+    VkDescriptorSetLayoutBinding b[14] = {};
+    for (uint32_t i = 0; i < 14; i++)
     {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -1217,7 +1238,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 11;
+    lci.bindingCount = direct ? 14 : 11;
     lci.pBindings = b;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vr_stereo_push)};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -1226,24 +1247,41 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     pci.pushConstantRangeCount = 1;
     pci.pPushConstantRanges = &range;
     VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    smi.codeSize = g_vrstereo_spv_words * 4u;
-    smi.pCode = g_vrstereo_spv;
-    VkShaderModule module = VK_NULL_HANDLE;
-    /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp): two 2x2-periphery versions of
-     * the shader ran the game's heap out at VR start (console 2026-12-09, nir_opt_copy_prop_vars) */
-    lsfg_heap_scope(1);
-    bool ok = vkCreateDescriptorSetLayout(device, &lci, nullptr, &g_vr_st_dsl) == VK_SUCCESS &&
-              vkCreatePipelineLayout(device, &pci, nullptr, &g_vr_st_layout) == VK_SUCCESS &&
-              vkCreateShaderModule(device, &smi, nullptr, &module) == VK_SUCCESS;
-    if (ok)
-    {
+    auto build_stereo = [&]() {
+        const bool compact = g_vr_fg_path == VR_FG_1440;
+        smi.codeSize = (direct ? g_vrstereo_direct_spv_words :
+                        compact ? g_vrstereo_compact_spv_words : g_vrstereo_spv_words) * 4u;
+        smi.pCode = direct ? g_vrstereo_direct_spv : compact ? g_vrstereo_compact_spv : g_vrstereo_spv;
+        VkShaderModule module = VK_NULL_HANDLE;
+        /* Use our own arena for compiler allocations. Two versions of the periphery
+         * shader exhausted the game heap at VR start (console 2026-12-09). */
+        if (vkCreateDescriptorSetLayout(device, &lci, nullptr, &g_vr_st_dsl) != VK_SUCCESS ||
+            vkCreatePipelineLayout(device, &pci, nullptr, &g_vr_st_layout) != VK_SUCCESS ||
+            vkCreateShaderModule(device, &smi, nullptr, &module) != VK_SUCCESS)
+            return false;
         VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         ci.stage.module = module;
         ci.stage.pName = "main";
         ci.layout = g_vr_st_layout;
-        ok = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vr_st_pipe) == VK_SUCCESS;
+        return vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vr_st_pipe) == VK_SUCCESS;
+    };
+    lsfg_heap_scope(1);
+    bool ok = build_stereo();
+    if (!ok && direct)
+    {
+        flog(VR_LOG, "stereo: DIRECT pipeline unavailable, using 1440p intermediates\n");
+        g_vr_fg_path = VR_FG_1440;
+        direct = false;
+        lci.bindingCount = 11;
+        ok = build_stereo();
+    }
+    if (!ok && g_vr_fg_path == VR_FG_1440)
+    {
+        flog(VR_LOG, "stereo: 1440p pipeline unavailable, using 4K intermediates\n");
+        g_vr_fg_path = VR_FG_4K;
+        ok = build_stereo();
     }
     lsfg_heap_scope(-1);
     /* the eye image resolution, read once at module init (a change applies at GTA's next start): bigger = sharper.
@@ -1394,47 +1432,29 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
             gp[fread(gp, 1, sizeof(gp) - 1, pf)] = 0;
             fclose(pf);
         }
-        const int64_t dms = sceKernelGetDirectMemorySize();
-        const bool pro = dms >= (INT64_C(13056) << 20);
-        g_vr_pssr_launch = 0;
-        static const int RUNGS[] = {35, 40, 45, 52, 60};
-        for (int pct : RUNGS)
-        {
-            char id[16];
-            snprintf(id, sizeof(id), "\npssr-%d\n", pct);
-            if (pro && strstr(gp, id) != nullptr)
-                g_vr_pssr_launch = pct;
-        }
-        g_vr_pssr_now = g_vr_pssr_launch;
-        const uint32_t *const pssr_w = vr_ui_pssr_words(g_vr_pssr_launch);
-        if (!from_file && pssr_w)
-            memcpy(g_vr_ui_words, pssr_w, sizeof(g_vr_ui_words));
-        g_vr_ui_known = from_file || pssr_w || (pro && strstr(gp, "\npssr-off\n") != nullptr);
+        g_vr_ui_known = from_file;
         g_vr_fp_patch = strstr(gp, "\nfp-toggle\n") != nullptr;
         g_vr_haze_live = strstr(gp, "\nhaze-live\n") != nullptr;
         g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
         if (g_vr_ui_view)
             ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
-        char src[40];
-        snprintf(src, sizeof(src), "built in: a Pro, PSSR %d %%", g_vr_pssr_launch);
         flog(VR_LOG, "hud: the UI layer's view (%#llx, %s) -> %s\n", (unsigned long long)vr_ui_base(),
-             from_file       ? "from " VR_UIDESC_FILE
-             : pssr_w        ? src
-             : g_vr_ui_known ? "built in: a Pro, pssr-off is in"
-                             : "built in, not this setup's",
+             from_file ? "from " VR_UIDESC_FILE : "base PS5 discovery",
              g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
     }
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
-        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 21}, {SB, 42}};
+        const uint32_t sets = direct ? 13u : 7u;
+        VkDescriptorPoolSize ps[3] = {{CS, sets * (direct ? 3u : 2u)}, {ST, sets * 3u},
+                                      {SB, sets * (direct ? 8u : 6u)}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        ci.maxSets = 7;
+        ci.maxSets = sets;
         ci.poolSizeCount = 3;
         ci.pPoolSizes = ps;
         ok = vkCreateDescriptorPool(device, &ci, nullptr, &pool) == VK_SUCCESS;
     }
-    auto make_set = [&](VkImageView src, VkImageView depth) {
+    auto make_set = [&](VkImageView src, VkImageView depth, VkImageView prev = VK_NULL_HANDLE) {
         VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool = pool;
         ai.descriptorSetCount = 1;
@@ -1455,6 +1475,12 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         w.buffer(eye, VR_PANEL_WORDS * 4u, panel_off);
         w.image(CS, g_vr_ui_view ? g_vr_ui_view : src, g_fg_sampler); /* without the UI view: never read (stab bit 1) */
         w.buffer(eye, VR_HANDS_WORDS * 4u, hands_off);
+        if (direct)
+        {
+            w.image(CS, prev ? prev : src, g_fg_sampler);
+            w.buffer(g_fg_keys, (size_t)FG_RW * FG_RH * 8u);
+            w.buffer(g_fg_snap, (size_t)FG_RW * FG_RH * 24u);
+        }
         w.commit(device);
         return s;
     };
@@ -1462,7 +1488,16 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         for (int t = 0; ok && t < 2; t++)
             ok = (g_vr_st_gen[g][t] = make_set(g_backend->OutputView((uint32_t)g, (uint32_t)t), g_fg_lvl[g][0])) != nullptr;
     for (int r = 0; ok && r < 3; r++)
-        ok = (g_vr_st_real[r] = make_set(g_backend->FrameView((uint64_t)r), g_fg_dil)) != nullptr;
+    {
+        const VkImageView cur = g_backend->FrameView((uint64_t)r);
+        ok = (g_vr_st_real[r] = make_set(cur, g_fg_dil)) != nullptr;
+        if (direct)
+        {
+            const VkImageView prev = g_backend->FrameView((uint64_t)((r + 2) % 3));
+            for (int g = 0; ok && g < 2; ++g)
+                ok = prev && (g_vr_st_direct[g][r] = make_set(cur, g_fg_lvl[g][0], prev)) != nullptr;
+        }
+    }
     if (ok)
     {
         g_vr_eye = (uint8_t *)mapped;
@@ -1470,7 +1505,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         g_vr_panel = (uint32_t *)((uint8_t *)mapped + panel_off);
         g_vr_hands = (uint32_t *)((uint8_t *)mapped + hands_off);
     }
-    flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + 7 sets -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped,
+    flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + %d sets -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped, direct ? 13 : 7,
          ok ? "ready (eye pairs while VR is on and mvfg runs)" : "FAILED: flat only");
     vr_log_free_dmem("after setup"); /* the headroom left for a larger eye scale */
 }
@@ -3271,12 +3306,14 @@ static void vr_head_arm(bool vr_on)
 static vr_plan vr_plan_block(uint64_t now)
 {
     vr_plan p = {};
+    static unsigned phase = 0;
     const uint64_t b0 = g_vr_last_block, period = NS_TO_TSC(1000000000ull / g_vr_hz);
     g_vr_last_block = now;
     g_vr_block_span_us = b0 && now > b0 && TSC_NS(b0, now) <= 200000000ull ? TSC_NS(b0, now) / 1000u : 0u;
     if (!b0 || now <= b0 || TSC_NS(b0, now) > 200000000ull)
     { /* the first block, or after a pause: the real frame, and the grid starts a period after it */
         g_vr_plan_resets++;
+        phase = 0;
         g_vr_cursor = now + period;
         p.n = 1;
         p.t[0] = 1.0f;
@@ -3285,9 +3322,7 @@ static vr_plan vr_plan_block(uint64_t now)
     }
     if (g_vr_profile)
     {
-        /* At 40 fps each real frame spans three 120 Hz refreshes. The
-         * two 30 fps profiles instead hold each pair for two refreshes. */
-        p.n = vr_profile_times(g_vr_profile, p.t);
+        p.n = vr_profile_times(g_vr_profile, g_vr_gen, phase++, p.t);
         g_vr_plan_n[p.n]++;
         return p;
     }
@@ -3640,7 +3675,7 @@ static uint32_t vr_land_tag(uint64_t frame)
 static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phase, uint32_t gx, uint32_t gy,
                           blk_kind kind)
 {
-    pc.phase = phase;
+    pc.phase = phase | (pc.phase & 0x700u); // preserve per-pair interpolation and key plane
     vkCmdPushConstants(cmd, g_vr_st_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     vkCmdDispatch(cmd, gx, gy, 1);
     g_blk_dispatches++;
@@ -3663,6 +3698,13 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         g_fg_head.applied && !turn ? g_vr_pose_cur : vr_pose_lerp(g_vr_pose_prev, g_vr_pose_cur, t);
     vr_stereo_push pc = g_vr_block_pc;
     VkDescriptorSet set = gen >= 0 ? g_vr_st_gen[gen][target & 1u] : g_vr_st_real[g_fg_block_count % 3];
+    if (gen >= 0 && g_vr_fg_block == VR_FG_DIRECT)
+    {
+        set = g_vr_st_direct[gen][g_fg_block_count % 3];
+        pc.phase = 0x200u | (uint32_t(gen) << 10);
+    }
+    else if (gen >= 0 && g_vr_fg_block == VR_FG_1440)
+        pc.phase = 0x100u;
     pc.slot = (uint32_t)(frame % vr_eye_slots());
     if (g_vr_hands)
     { /* the controllers, in this pair's render pose's frame, where they are when it shows: the pairs show a refresh
@@ -3799,6 +3841,8 @@ static bool vr_bind(void)
     g_vr.rep_qdisp = (vr_size_align (*)(void))(hb + HMD2_REP_QUERY_DISPLAY);
     g_vr.rep_init = (int (*)(const void *, const void *))(hb + HMD2_REP_INITIALIZE);
     g_vr.rep_enable = (int (*)(uint64_t))(hb + HMD2_REP_ENABLE);
+    if (vr_profile_half_rate(g_vr_profile))
+        g_vr.rep_config = (int (*)(uint64_t, uint64_t, uint64_t))(hb + HMD2_REP_RENDER_CONFIG);
     g_vr.rep_disable = (int (*)(void))(hb + HMD2_REP_DISABLE);
     g_vr.rep_begin = (int (*)(uint64_t))(hb + HMD2_REP_BEGIN);
     g_vr.rep_predict = (int (*)(uint64_t, uint64_t *))(hb + HMD2_REP_PREDICT);
@@ -4157,11 +4201,19 @@ static bool vr_output_start(void)
     sceVideoOutSetBufferAttribute2(g_vr_attr, UINT64_C(0x8000000000000000), 0, VR_FRAME_W, VR_FRAME_H, 0, 0, 0);
     const int32_t rrc = sceVideoOutRegisterBuffers2(vh, 0, 0, g_vr_bufs, nbuf, g_vr_attr, 0x10, nullptr);
     const int32_t crc = rrc == 0 ? sceVideoOutConfigureOutput(vh, vr_mode, nullptr, nullptr, nullptr) : -1;
+    // Ghostlight configures half-rate only after the VR bus is configured.
+    // The TV handle is independent. A refusal must not silently double the rate.
+    const bool half = vr_profile_half_rate(g_vr_profile);
+    const int hrc = half ? (erc == 0 && crc == 0 && g_vr.rep_config ? g_vr.rep_config(1, 0, 0) : -1) : 0;
+    if (half)
+        flog(VR_LOG, "output: Hmd2 half-rate rc %#x, 60 submissions/s, %u new pairs/s, %s\n",
+             (unsigned)hrc, g_vr_gen ? 60u : vr_profile_fps(g_vr_profile),
+             g_vr_gen == VR_GEN_OFF ? "generation off" : g_vr_gen == VR_GEN_WARP ? "single-source warp" : "motion blend");
     {
         const float hz = (float)g_vr_hz;
         const float fps = g_vr_profile ? (float)vr_profile_fps(g_vr_profile)
                                        : vr_read_number(VR_FPS_FLAG, hz / 3.0f, 20.0f, hz);
-        g_vr_game_period = crc == 0 ? NS_TO_TSC((uint64_t)(1e9f / fps)) : 0;
+        g_vr_game_period = crc == 0 && hrc == 0 ? NS_TO_TSC((uint64_t)(1e9f / fps)) : 0;
         flog(VR_LOG, "output: %u Hz, the game held to %.1f fps\n", (unsigned)g_vr_hz, (double)fps);
     }
     flog(VR_LOG,
@@ -4169,7 +4221,7 @@ static bool vr_output_start(void)
          "%p, eye pairs %p%s\n",
          (unsigned)erc, (int)vh, nbuf, (unsigned)rrc, (unsigned)crc, (void *)g_our_bufs[0], (void *)g_our_bufs[1],
          (void *)g_our_bufs[2], (void *)g_our_bufs[3], (void *)g_vr_eye, swap_rb ? ", red/blue swapped" : "");
-    if (rrc != 0 || (g_vr_profile && (erc != 0 || crc != 0)))
+    if (rrc != 0 || hrc != 0 || (g_vr_profile && (erc != 0 || crc != 0)))
     {
         g_vr_game_period = 0;
         sceVideoOutClose(vh);
@@ -4538,10 +4590,10 @@ static void vr_timing_log(void)
     if (g_vr_profile)
     {
         static uint64_t prev_unique, prev_repeats;
-        flog(VR_LOG, "%u fps: dequeued %llu new pairs, %llu planned repeats since last sample\n",
-             vr_profile_half_rate(g_vr_profile) ? 60u : 120u,
-             (unsigned long long)(g_vr_unique - prev_unique), (unsigned long long)(g_vr_repeats - prev_repeats));
-        prev_unique = g_vr_unique;
+        const uint64_t unique = __atomic_load_n(&g_vr_unique, __ATOMIC_RELAXED);
+        flog(VR_LOG, "60 slots/s: dequeued %llu new pairs, %llu planned holds since last sample\n",
+             (unsigned long long)(unique - prev_unique), (unsigned long long)(g_vr_repeats - prev_repeats));
+        prev_unique = unique;
         prev_repeats = g_vr_repeats;
     }
     flog(VR_LOG, "timing: flipped %llu (skipped %llu, no new flip %llu) | flipped - predicted %.2f +- %.2f ms [%.2f, "
@@ -4746,12 +4798,13 @@ static void vr_frame(uint64_t frame)
 {
     g_vr_frames++;
     static vr_qe s_last = {}; /* the pair on show: its render pose */
-    /* Keep reprojection, prediction and tracking running on every physical refresh. */
-    if (vr_profile_repeat(g_vr_profile, frame))
+    // Hmd2 handles the intervening panel refreshes. With interpolation
+    // off, hold the same stereo pair and its original pose as needed.
+    if (vr_profile_repeat(g_vr_profile, g_vr_gen, frame))
         g_vr_repeats++;
     else if (vr_dequeue(&s_last))
     {
-        g_vr_unique++;
+        __atomic_add_fetch(&g_vr_unique, 1ull, __ATOMIC_RELAXED);
         __atomic_store_n(&g_vr_latest, VR_EYE_BASE + (int32_t)(s_last.frame % vr_eye_slots()), __ATOMIC_RELEASE);
     }
     else
@@ -5024,7 +5077,9 @@ static volatile uint32_t g_vr_foveate_deg = 0;
 static volatile bool g_vr_foveate_fixed = false; /* VR_FOVEATE_FIXED_FLAG */
 static void vr_gaze_poll(void)
 {
-    static uint32_t s_lost = 0, s_fovea = 0;
+    static uint32_t s_fovea = 0;
+    static uint64_t lost_at = 0;
+    static vr_gaze_clock gaze_clock = {};
     const auto set_fovea = [](uint32_t v) {
         if (!g_vr_say || g_vr_say[7] == v)
             return;
@@ -5045,7 +5100,8 @@ static void vr_gaze_poll(void)
     if (fixed || (!g_vr_gaze_on && !fov_deg))
     { /* no tracking: the foveation (if on) in the middle of the view */
         set_fovea(fixed && fov_deg ? (fov_deg > 255u ? 255u : fov_deg) << 24 | 2048u | 2048u << 12 : 0u);
-        s_fovea = 0, s_lost = 0;
+        s_fovea = 0, lost_at = 0;
+        gaze_clock = {};
         if (s_started)
         {
             const int rc = g_vr.gaze_stop();
@@ -5071,7 +5127,10 @@ static void vr_gaze_poll(void)
     s_reads++;
     /* eyes = both eyes seen (0 on a blink, and in a stream that never got going: status 0, the direction straight
      * ahead and every eye field 0 - console 2026-12-09, the stream started with VR at the game's start) */
-    const bool ok = rc == 0 && r.status == 0 && r.eyes != 0 && r.dir[2] < -0.1f;
+    const uint64_t now = sceKernelGetProcessTime();
+    const bool ok = rc == 0 && r.status == 0 && r.eyes != 0 && r.dir[2] < -0.1f &&
+                    __builtin_isfinite(r.dir[0]) && __builtin_isfinite(r.dir[1]) && __builtin_isfinite(r.dir[2]) &&
+                    vr_gaze_fresh(&gaze_clock, r.time, now);
     float tx = 0.0f, ty = 0.0f;
     if (ok)
     {
@@ -5085,18 +5144,23 @@ static void vr_gaze_poll(void)
                                 : 0u);
     if (ok)
     {
-        s_lost = 0;
+        lost_at = 0;
         s_fovea = (uint32_t)(fmaxf(-3.99f, fminf(3.99f, tx)) * 512.0f + 2048.5f) |
                   (uint32_t)(fmaxf(-3.99f, fminf(3.99f, ty)) * 512.0f + 2048.5f) << 12;
     }
-    else if (++s_lost > 10u) /* a blink holds the last; a lost gaze: the middle of the view */
+    else
+    {
+        if (!lost_at)
+            lost_at = now;
         s_fovea = 2048u | 2048u << 12;
-    if (s_lost >= 270u)
+    }
+    if (lost_at && now - lost_at >= 3000000u)
     { /* 3 s with no eyes: the stream again, from the next poll (it does not recover by itself) */
         static uint32_t s_restarts = 0;
         const int src = g_vr.gaze_stop();
         s_started = false;
-        s_lost = 0;
+        lost_at = 0;
+        gaze_clock = {};
         if (++s_restarts <= 20u)
             flog(VR_LOG, "gaze: no eyes for 3 s - restarting the stream (InternalGazeStop -> 0x%08x, %u)\n",
                  (unsigned)src, s_restarts);
@@ -5104,7 +5168,6 @@ static void vr_gaze_poll(void)
     set_fovea(fov_deg ? (fov_deg > 255u ? 255u : fov_deg) << 24 | (s_fovea ? s_fovea : 2048u | 2048u << 12) : 0u);
     if (!g_vr_gaze_on) /* the gaze: line comes with the probe (VR_GAZE_FLAG), not with foveation */
         return;
-    const uint64_t now = sceKernelGetProcessTime();
     if (now < s_next_us)
         return;
     s_next_us = now + 1000000u;
@@ -5499,127 +5562,17 @@ static bool vr_hmd_present(void)
     return !(sw_text(VIVR_DIR "ps5-fg-vr-hmd", h, sizeof(h)) > 0 && h[0] == '0');
 }
 
-/* LIVE PSSR SCALE (the VR resolution row between PSSR values, a PS5 Pro). The built-in pssr-NN (patches/make_xml.py
- * pssr_scale) sends PSSR's render-size function through a stub that takes the scale from the float at
- * VR_VA_PSSR_APPLIED (0: the launch's), and copies VR_VA_PSSR_WANT into it only while the game runs its device reset
- * (VR_IN_RESET), where it re-makes its render targets from the new size: queries before it keep the targets' size
- * (upstream's upscale_live.inc rule). Here: /data/vivr/ps5-fg-vr-res changed to a PSSR value at most the launch's (the
- * boot-time targets are the launch's size) writes WANT and sets the game's reset request byte, as its own setter
- * 0x852f9a0 does, only with the renderer up, no reset pending or running and PSSR the active upscaler (kind 5);
- * again every 3 s while APPLIED differs, 8 times at most. The UI layer moves with the scale (upstream #183): HUD in
- * view is off from the request until the new scale runs, then on with that scale's layer (VR_UI_PSSR). */
-#define VR_VA_PSSR_WANT 0xe7c5fb0u
-#define VR_VA_PSSR_APPLIED 0xe7c5fb4u
-static_assert(VR_VA_PSSR_WANT >= 0xe7c55d8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA_FOV_AIM,
-              "the free .bss after mv_pub, below the FOV wrapper's floats");
-/* make_xml.py heat_haze_live: its stub answers "no heat-haze layer" while this byte is 1 (0 as the game starts;
- * vr_haze_poll) */
+/* Base PS5. Preserve the independent heat-haze toggle. */
 #define VR_VA_HAZE_OFF 0xe7c5facu
-static_assert(VR_VA_HAZE_OFF >= 0xe7c55d8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR_WANT, "the free .bss below WANT");
-#define VR_RESET_PENDING (GAME_BASE + 0xe3bdd40ull) /* byte: the game's device-reset request */
-#define VR_IN_RESET (GAME_BASE + 0xe3bdd41ull)      /* byte: 1 while 0x852fa50 runs a reset */
-#define VR_RENDERER_UP (GAME_BASE + 0xe38418cull)   /* byte: the game asks for a reset only when this is 1 */
-#define VR_UPSCALER_KIND (GAME_BASE + 0xb3d2158ull) /* the active upscaler's kind: 5 PSSR, 6 the fallback */
-/* a Pro's VR render resolution with no /data/vivr/ps5-fg-vr-res: PSSR 45 % (native/one/patches.inc GP_VR_PSSR_DEFAULT;
- * the menu's PSSR row, menu.inc mvr_dflt) */
-#define VR_PSSR_DEFAULT 45
-static void vr_pssr_live_poll(void)
-{
-    static int s_want = 0, s_refused = 0, s_tries = 0, s_ui = 0, s_ui_said = 0;
-    static uint64_t s_next = 0;
-    if (!g_vr_pssr_launch)
-        return;
-    if (!s_want)
-        s_want = g_vr_pssr_launch; /* the row starts at the launch's value: nothing to switch */
-    /* no switch: a Pro's default (a PSSR launch is a Pro's), so the menu's pick back to it, which removes the switch,
-     * switches back live */
-    int p = (int)(vr_read_number(VIVR_DIR "ps5-fg-vr-res", (float)VR_PSSR_DEFAULT, 0.0f, 2000.0f) + 0.5f);
-    if (p == 50)
-        p = 52; /* a flag the former 50 % rung saved (native/one/patches.inc gp_vr_res) */
-    if (vr_pssr_rung(p) && p != s_want)
-    {
-        if (p > g_vr_pssr_launch)
-        {
-            if (p != s_refused)
-                flog(VR_LOG, "pssr live: %d %% is above this launch's %d %% (its targets are that size): at the next "
-                             "launch\n", p, g_vr_pssr_launch);
-            s_refused = p;
-            return;
-        }
-        s_want = p;
-        s_tries = 0;
-        s_next = 0;
-        *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PSSR_WANT) = vr_pssr_scale(p);
-        if (g_vr_ui_known)
-            flog(VR_LOG, "pssr live: HUD in view off until the switch is done (the UI layer moves with the scale)\n");
-        g_vr_ui_known = false;
-        uiauto_rescan(); /* the UI layer moves with the scale: re-find it for base PS5 / non-rung scales (no VR_UI_PSSR entry) */
-        s_ui = s_ui_said = 0;
-        g_vr_pssr_switched = true; /* AUTO turns the heat haze off from here on (vr_haze_poll) */
-        flog(VR_LOG, "pssr live: %d %% wanted (%dx%d; launched at %d %%)\n", p, (int)(3840.0f * vr_pssr_scale(p) + 0.5f),
-             (int)(2160.0f * vr_pssr_scale(p) + 0.5f), g_vr_pssr_launch);
-    }
-    if (!s_want)
-        return;
-    const float applied = *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PSSR_APPLIED);
-    const float now_scale = applied != 0.0f ? applied : vr_pssr_scale(g_vr_pssr_launch);
-    if (fabsf(now_scale - vr_pssr_scale(s_want)) < 0.001f)
-    {
-        g_vr_pssr_now = s_want;
-        if (s_tries)
-        {
-            /* the reset that carried this switch has landed: bump the heat-haze reset count so the render thread
-             * re-zeroes the haze input even if the game reused the same object / descriptor (haze_reset.inc) */
-            __atomic_add_fetch(&g_hz_reset_req, 1u, __ATOMIC_RELEASE);
-            flog(VR_LOG, "pssr live: %d %% running (after %d reset request%s)\n", s_want, s_tries, s_tries > 1 ? "s" : "");
-        }
-        s_tries = 0;
-        /* HUD in view again: this scale's UI layer, once all of it is mapped (asked each poll, said once) */
-        if (!g_vr_ui_known && s_ui != s_want)
-        {
-            char from[32];
-            snprintf(from, sizeof(from), "the PSSR %d %% table", s_want);
-            const uint32_t *const w = vr_ui_pssr_words(s_want);
-            if (w && vr_ui_offer(w, from, s_ui_said != s_want))
-                s_ui = s_want;
-            s_ui_said = s_want;
-        }
-        return;
-    }
-    const uint64_t now = tsc();
-    if (s_tries >= 8 || now < s_next)
-        return;
-    const uint8_t up = *(volatile uint8_t *)(uintptr_t)VR_RENDERER_UP;
-    const uint8_t pend = *(volatile uint8_t *)(uintptr_t)VR_RESET_PENDING;
-    const uint8_t inr = *(volatile uint8_t *)(uintptr_t)VR_IN_RESET;
-    const uint32_t kind = *(volatile uint32_t *)(uintptr_t)VR_UPSCALER_KIND;
-    if (up != 1 || pend || inr || kind != 5u)
-    {
-        s_next = now + NS_TO_TSC(500000000ull);
-        return;
-    }
-    *(volatile uint8_t *)(uintptr_t)VR_RESET_PENDING = 1; /* what the game's 0x852f9a0 does */
-    s_tries++;
-    s_next = now + NS_TO_TSC(3000000000ull);
-    flog(VR_LOG, "pssr live: the game's reset requested for %d %% (try %d of 8; running %.0f %%)\n", s_want, s_tries,
-         (double)(now_scale * 100.0f));
-    if (s_tries == 8)
-        flog(VR_LOG, "pssr live: %d %% did not take after 8 resets - giving up until the row changes\n", s_want);
-}
-
-/* THE HEAT HAZE (make_xml.py heat_haze_live's byte): the VR patches page's Heat haze row, read each poll. OFF (1) and
- * ON (2): at once, whatever the switches. AUTO (no file): on. c97 turned it off after this launch's first live PSSR
- * switch (a switch could leave the haze drawn over everything beyond ~30 m until a restart, and turning it off and on
- * again did not clear that; console 2026-12-04). Since v0.2.2 the heat-haze reset fix (haze_reset.inc; #194) zeroes the
- * haze input after every reset, which clears that shimmer, so AUTO now keeps the haze ON - unless that fix is switched
- * off (ps5-fg-haze-reset-off -> g_hz_off), when AUTO falls back to c97's off-after-the-first-switch. */
+static_assert(VR_VA_HAZE_OFF >= 0xe7c55d8u && VR_VA_HAZE_OFF + 4u <= VR_VA_FOV_AIM, "haze flag outside spare area");
 #define VR_HAZE_FLAG VIVR_DIR "ps5-fg-vr-haze"
+#define VR_PSSR_DEFAULT 45 /* legacy menu index only, unreachable on this build */
 static void vr_haze_poll(void)
 {
     if (!g_vr_haze_live)
         return;
     const int mode = (int)(vr_read_number(VR_HAZE_FLAG, 0.0f, 0.0f, 2.0f) + 0.5f);
-    const uint8_t off = mode == 1 || (mode == 0 && g_vr_pssr_switched && g_hz_off);
+    const uint8_t off = mode == 1;
     volatile uint8_t *const b = (volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_HAZE_OFF);
     if (*b == off)
         return;
@@ -5627,8 +5580,6 @@ static void vr_haze_poll(void)
     flog(VR_LOG, "heat haze %s (%s)\n", off ? "off" : "on",
          mode == 1   ? "menu: OFF"
          : mode == 2 ? "menu: ON"
-         : off       ? "AUTO: off after a live PSSR switch (the heat-haze reset fix is off), which can leave it over "
-                       "everything far away"
                      : "AUTO: on (the heat-haze reset fix zeroes the haze input after each reset)");
 }
 
@@ -5797,7 +5748,6 @@ static bool vr_poll_flag(void)
     g_vr_edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, 0.0f, 0.0f, 1.0f) >= 0.5f;
     g_vr_ui_depth = !sw_on(VR_UI_DEPTH_OFF_FLAG);
     g_vr_ui_show = sw_on(VR_UI_DEPTH_SHOW_FLAG);
-    vr_pssr_live_poll();
     vr_haze_poll();
     vr_ui_poll(g_vr_hud);
     vr_ui_search_poll(); /* the UI layer search: install / re-find the HUD-in-view descriptor (dcbprobe.inc uiauto_*) */
@@ -5974,6 +5924,15 @@ static void vr_hdr_hint(void)
     const uint64_t t = tsc();
     if (!s_since)
         s_since = t;
+    static bool said_fallback = false;
+    if (!said_fallback && vr_profile_qssr(g_vr_profile) && !g_vr_say_from_file &&
+        __atomic_load_n(&g_vr_q_status, __ATOMIC_ACQUIRE) == VR_Q_TAA &&
+        t - s_since >= NS_TO_TSC(3000000000ull))
+    {
+        said_fallback = true;
+        vr_say_show("QSSR unavailable. Using game TAA.|See the VIVR worker log.", 5000000000ull);
+        return;
+    }
     if (sw_on(VIVR_DIR "ps5-fg-hdr") || sw_on(VIVR_DIR "ps5-fg-sdr"))
         return;
     if (!g_fg_hdr)
@@ -6018,6 +5977,8 @@ static void *vr_thread(void *arg)
     }
     uint64_t period_ns = 1000000000ull / 90u;
     uint64_t next_poll = 0, next_log = 0, next_try = 0, frame = 0, next_timing = 0;
+    uint64_t next_slot_us = 0;
+    unsigned slot_carry = 0;
     uint64_t last_begin_us = 0, vblank_us = 0; /* the last frame's begin, the VR port's last vblank (process time) */
     bool want = false;
     for (;;)
@@ -6083,7 +6044,8 @@ static void *vr_thread(void *arg)
                 vr_counters("output failed");
                 continue;
             }
-            last_begin_us = 0;
+            last_begin_us = next_slot_us = 0;
+            slot_carry = 0;
             vblank_us = 0;
             next_log = tsc() + NS_TO_TSC(2000000000ull);
         }
@@ -6110,6 +6072,15 @@ static void *vr_thread(void *arg)
             uint64_t due = vblank_us ? vblank_us + g_vr_phase_us : earliest;
             if (due < earliest)
                 due += (earliest - due + period_us - 1u) / period_us * period_us;
+            // The game limiter above uses physical vblanks (three per 40 fps
+            // tick). Application submissions have their own 60 Hz clock.
+            if (vr_profile_half_rate(g_vr_profile))
+            {
+                if (!next_slot_us)
+                    next_slot_us = due;
+                due = next_slot_us;
+                next_slot_us = vr_next_slot(due, now_us, &slot_carry);
+            }
             if (due > now_us)
             {
                 usleep((unsigned)(due - now_us < 3u * period_us ? due - now_us : 3u * period_us));

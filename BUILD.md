@@ -1,4 +1,4 @@
-# Building ps5-mvfg
+# Building VIVR QSSR
 
 This is research code for a jailbroken PS5. There is no one-command build: the payload links a PS5 Vulkan driver
 (included here) and is compiled with a PS5 payload SDK and LLVM toolchain that you must supply yourself. This file
@@ -54,7 +54,7 @@ macOS or Linux, with Python 3.9+, a C++20 compiler and zlib installed, run
 python3 native/tools/prepare_qssr.py "$HOME/Downloads/libScePsmlMfsr2b.prx"
 ```
 
-The verified output is `dist/qssr/data/vivr/libScePsmlMfsr2b.prx`. Keep both copies out of Git and
+The verified VI SDK output is `dist/qssr-vi/data/vivr/libScePsmlMfsr2b.prx`. The alpha.1 Longshot package is incompatible with VI. Keep both copies out of Git and
 release assets. For changes to the conversion shader, regenerate the embedded SPIR-V with
 `bash native/m3b3/gen_qssr_spv_h.sh` before building the module.
 
@@ -62,19 +62,24 @@ release assets. For changes to the conversion shader, regenerate the embedded SP
 
 ```bash
 # 0. the SCE link tool (needs clang++ with C++20)
+mkdir -p /tmp/g6mod
 clang++ -O2 -std=c++20 native/tool/*.cpp -lz -o /tmp/g6mod/ps5-native-tool
 
 # 1. the in-game module (links driver/prebuilt by default; set VK to use your own driver build;
 #    G6_FSR3=1 is on by default with G6_MVFG=1 — pass G6_FSR3=0 to omit FSR3)
 G6_MULTIGEN=1 G6_INLINE=1 G6_MVFG=1 bash native/m3b3/build-m3b3c.sh
 
-# 2. the one-file payload (VARIANT=120 or 60; add TESTER=1 and/or DIAG=1 as needed)
-VARIANT=120 bash native/one/build.sh
+# 2. Build the release loader without the paid library and embed it in the resident launcher.
+TESTER=1 VARIANT=120 bash native/one/build.sh
+PAYLOAD=native/one/ps5-fg-tester.elf OUT=ps5-vi-vr-auto.elf bash native/auto/build.sh
 
-# base PS5: the payload above leaves the 1.25 GiB device-memory pool out by itself on a base PS5 (docs/base-ps5-13.60);
-# SF_POOL_BYTES=0 builds a payload that never makes it, on either console (docs/base-ps5-11.40)
-SF_POOL_BYTES=0 TESTER=1 VARIANT=120 bash native/one/build.sh
+# 3. Build the one-time VR enabler with the payload SDK.
+bash native/vr-enable/build.sh
 ```
+
+The two release files are `native/auto/ps5-vi-vr-auto.elf` and `native/vr-enable/vr-enable.elf`.
+`VARIANT=120` identifies the underlying loader build. The default QSSR VR profile targets
+40 game frames and 60 stereo pairs per second. VIVR handles game timing independently of TV refresh.
 
 ### Building without the owner's local paths
 
