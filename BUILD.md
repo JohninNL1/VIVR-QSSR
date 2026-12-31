@@ -54,7 +54,7 @@ macOS or Linux, with Python 3.9+, a C++20 compiler and zlib installed, run
 python3 native/tools/prepare_qssr.py "$HOME/Downloads/libScePsmlMfsr2b.prx"
 ```
 
-The output is `dist/qssr-vi/data/vivr/libScePsmlMfsr2b.prx`. DEV.5 accepts trusted
+The output is `dist/qssr-vi/data/vivr/libScePsmlMfsr2b.prx`. DEV.6 accepts trusted
 plain ELF and unencrypted, uncompressed FSELF inputs, including the alpha.1 package.
 Use `--check` for a read-only export check. Run without it to create the VI package.
 The helper normalizes the SDK pair and compares the program headers and segment
@@ -117,7 +117,7 @@ point at a driver you built yourself.
 at launch and only after the fingerprint check, the changes 13.60 needs (`native/one/checks.inc`); nothing has to be
 patched on disk:
 
-- **Renderer selection.** The default Pro VR path keeps the game's PSSR availability check and cached
+- **Renderer selection.** The Pro VR path uses PSSR exclusively and keeps the game's PSSR availability check and cached
   answer intact. The QSSR path normally clears both because VI queries PSSR before launch patches run.
   Base/Slim skips VIVR entirely when the QSSR module is missing.
 - **TileHeap budget.** The starting target is 4700 MiB (`TILEHEAP_ORIG` minus `TILEHEAP_SHRINK`).

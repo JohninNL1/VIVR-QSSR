@@ -126,13 +126,17 @@ int main(int argc, char **argv)
     assert(vr_model(12438LL << 20) == VR_MODEL_BASE);
     assert(vr_model(13056LL << 20) == VR_MODEL_PRO);
     assert(vr_model(13654LL << 20) == VR_MODEL_PRO);
-    for (int selected : {0, 1})
+    for (int module : {0, 1})
     {
-        assert(vr_renderer(VR_MODEL_UNKNOWN, selected, 1) == VR_ROUTE_2D);
-        assert(vr_renderer(VR_MODEL_BASE, selected, 0) == VR_ROUTE_2D);
-        assert(vr_renderer(VR_MODEL_BASE, selected, 1) == VR_ROUTE_QSSR);
-        assert(vr_renderer(VR_MODEL_PRO, selected, 0) == VR_ROUTE_PSSR);
-        assert(vr_renderer(VR_MODEL_PRO, selected, 1) == (selected ? VR_ROUTE_QSSR : VR_ROUTE_PSSR));
+        assert(vr_renderer(VR_MODEL_UNKNOWN, module) == VR_ROUTE_2D);
+        assert(vr_renderer(VR_MODEL_BASE, module) == (module ? VR_ROUTE_QSSR : VR_ROUTE_2D));
+        assert(vr_renderer(VR_MODEL_PRO, module) == VR_ROUTE_PSSR);
+    }
+    for (int mode = -1; mode <= VR_PROFILE_COUNT; ++mode)
+    {
+        assert(!vr_profile_matches_model(VR_MODEL_UNKNOWN, mode));
+        assert(vr_profile_matches_model(VR_MODEL_PRO, mode) == (mode == VR_STOCK));
+        assert(vr_profile_matches_model(VR_MODEL_BASE, mode) == (mode == VR_QSSR_60 || mode == VR_QSSR_40));
     }
     assert(vr_pro_scale(0) == 45 && vr_pro_scale(50) == 52 && vr_pro_scale(720) == 45);
     for (int p : {35, 40, 45, 52, 60})

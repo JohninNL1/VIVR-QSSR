@@ -1,6 +1,6 @@
 # VIVR renderer selection
 
-DEV.6 uses QSSR on base PS5 and Slim, and PSSR on PS5 Pro by default.
+DEV.6 uses QSSR only on Base and Slim. PS5 Pro uses PSSR exclusively.
 Firmware 13.60 and VI 01.002.001 are required for VR on either supported title ID.
 01.003.001 is recognized only. It remains in 2D. See [settings](SETTINGS.md#automatic-renderer).
 
@@ -86,18 +86,17 @@ failure. These counters do not identify the cause of the blackout.
 ## Prepare the QSSR module
 
 **Use your own trusted copy of `libScePsmlMfsr2b.prx`.** VIVR does not include
-or download Sony's module. DEV.5 accepts a plain ELF or either plaintext FSELF
+or download Sony's module. DEV.6 accepts a plain ELF or either plaintext FSELF
 wrapper, including files with trailing padding. Encrypted, compressed, truncated
 and incompatible inputs are rejected. The helper checks the eight required
 exports and their addresses. This establishes interface compatibility only.
 It cannot authenticate the file or establish that a different implementation
 will render correctly. Do not install an unknown module.
 
-**Match the source to the launcher.** The published
-[v0.3.1-dev.4 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.4)
-and earlier launchers still require the exact module supported by that build.
-The broader input support requires the DEV.5 helper and launcher. A working
-VI package from v0.3.0 through v0.3.1-dev.4 can stay installed.
+**Use the [DEV.6 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.6.zip)
+with the DEV.6 launcher.** DEV.4 and earlier launchers still require the exact module
+supported by that build. A working VI package from v0.3.0 through v0.3.1-dev.4
+can stay installed.
 
 ### Prepare a copy on macOS or Linux
 
@@ -142,7 +141,7 @@ the result and checks every program header and its bytes after extraction.
 The standalone Longshot package returned `0x80020063` inside VI in the alpha.1
 test. It can now be used as input to the helper. Do not install it directly.
 
-At launch DEV.5 checks for the file and lets the system load it. Keep only the
+On Base/Slim DEV.6 checks for the file and lets the system load it. Keep only the
 helper's verified output on the console. If loading fails on DEV.6, VIVR leaves headset output off. The TV notification and VR settings show the error code when available. The worker
 log records the stage and reason. A missing file has no loader error code.
 If preparation fails, an older installed module is unaffected.
@@ -166,7 +165,7 @@ is distributed with VIVR. Keep a working VI copy before trying another revision.
 
 ## Switch profiles without reinstalling
 
-DEV.6 selects QSSR on Base/Slim. On Pro, select **Graphics → Upscaler → QSSR** to override PSSR.
+These QSSR controls appear only on Base and Slim. On Pro use **Graphics → Render resolution** to adjust PSSR.
 The clean-install default is **QSSR 40→60** with BLEND 60, 720p input and 1440p output. The older 40→120 experiment had a blackout followed by shaking.
 Stop if output becomes unstable. The new options have only been tested offline.
 

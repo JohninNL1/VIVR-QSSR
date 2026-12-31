@@ -5,7 +5,6 @@ enum { VR_STOCK, VR_60, VR_QSSR_60, VR_QSSR_40, VR_PROFILE_COUNT };
 #define VR_PROFILE_DEFAULT VR_QSSR_40
 #define VR_UNAVAILABLE_FILE VIVR_DIR "ps5-fg-vr-unavailable"
 #define VR_MODULE_FILE VIVR_DIR "libScePsmlMfsr2b.prx"
-#define VR_PRO_QSSR_FLAG VIVR_DIR "ps5-fg-vr-pro-qssr"
 #define VR_PROFILE_FLAG VIVR_DIR "ps5-fg-vr-profile"
 #define VR_RENDER_FLAG VIVR_DIR "ps5-fg-vr-qssr-render"
 #define VR_TARGET_FLAG VIVR_DIR "ps5-fg-vr-qssr-target"
@@ -66,10 +65,10 @@ static inline int vr_profile_can_arm(unsigned fw, long long bytes)
     return (fw & 0xffff0000u) == 0x13600000u && (bytes == 0 || vr_profile_supported(fw, bytes));
 }
 enum { VR_ROUTE_2D, VR_ROUTE_QSSR, VR_ROUTE_PSSR };
-static inline int vr_renderer(int model, int pro_opt_in, int has_qssr)
+static inline int vr_renderer(int model, int has_qssr)
 {
     if (model == VR_MODEL_PRO)
-        return pro_opt_in && has_qssr ? VR_ROUTE_QSSR : VR_ROUTE_PSSR;
+        return VR_ROUTE_PSSR;
     return model == VR_MODEL_BASE && has_qssr ? VR_ROUTE_QSSR : VR_ROUTE_2D;
 }
 static inline int vr_qssr_rate(int requested)
@@ -97,6 +96,12 @@ static inline int vr_profile_qssr(int profile)
 static inline unsigned vr_profile_fps(int profile)
 {
     return profile == VR_QSSR_40 ? 40u : 30u;
+}
+/* Reject stale or mismatched launch records before starting either VR renderer. */
+static inline int vr_profile_matches_model(int model, int profile)
+{
+    return (model == VR_MODEL_PRO && profile == VR_STOCK) ||
+           (model == VR_MODEL_BASE && vr_profile_qssr(profile));
 }
 static inline int vr_profile_half_rate(int profile)
 {

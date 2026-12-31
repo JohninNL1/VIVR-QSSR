@@ -132,11 +132,7 @@ enum
     IT_VR40FG,
     IT_VRQPICTURE,
     IT_VRQQUALITY, IT_VRQMIP, IT_VRQEXPOSURE, IT_VRQDETAIL, IT_VRQEYE, IT_VRQJITTER, IT_VRQINPUT, IT_VRQHISTORY,
-    IT_VRPUPS,  /* the VR upscaler, TAA / PSSR (a PS5 Pro): which of the next two rows the page shows (menu.inc
-                 * mvr_upscaler_picked) */
-    IT_VRPRES,  /* the VR render resolution with TAA: /data/vivr/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc
-                 * gp_vr_res) */
-    IT_VRPPSSR, /* the same switch with PSSR: 35 / 40 / 45 / 52 / 60 % */
+    IT_VRPPSSR, /* PS5 Pro PSSR scale: 35 / 40 / 45 / 52 / 60 % */
     IT_VRPHAZE, /* the heat haze, live: /data/vivr/ps5-fg-vr-haze (menu.inc MVR_NUM; vr.inc vr_haze_poll) */
     IT_FLY,      /* fly like Superman (menu.inc fly_step / fly_tick): memory only, off at every start */
     IT_VRGFX,     /* -> the VR graphics page (11), from VR settings off the headset; in it, Graphics goes there */
@@ -400,10 +396,6 @@ static const md_item MD_IT[IT_COUNT] = {
      "REVERSED keeps depth precision. NATIVE tests\ndirect game textures without staging planes.", false, true},
     {"▦", "Map history", 2, {"OFF", "ON", "OTHER"},
      "Refresh the game's map background when a\nmatching history surface is available.", false, true},
-    {"▦", "Upscaler", 2, {"QSSR", "PSSR"},
-     "PSSR is automatic on Pro. QSSR needs a separate\nmodule. Restart the game to change upscalers.", false, true},
-    {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1116P", "1080P", "720P", "OTHER"},
-     "In VR only (Graphics' is for the TV). AUTO: PSSR 45%\non a Pro, 1116P base.", false, true},
     {"▦", "Render resolution", 5, {"35%", "40%", "45%", "52%", "60%", "OTHER"},
      "4K times the share, upscaled by PSSR; 45% the default.\nLive after the launch, up to the launch's value.", false, true},
     {"☀", "Heat haze", 3, {"AUTO", "OFF", "ON", "OTHER"},
@@ -575,13 +567,10 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             it.restart = !md_pssr_live(v, s.vr_pssr_launch);
             it.help = it.restart ? s_next : s_live;
         }
-        else if (!s.pro && (id == IT_VRGFX || id == IT_VRGRESET || id == IT_VRPRES))
-            /* a base PS5 (or a console not known): no Preset, Upscaler or Pro settings rows to name */
-            it.help = id == IT_VRGFX
-                          ? "Render resolution, draw distance, volumetrics and\nGPU headroom for VR. Next VR launch."
-                      : id == IT_VRGRESET
-                          ? "Restore QSSR 40→60, BLEND 60 and AUTO resolution.\nFull draw distance, AUTO volumetrics and headroom."
-                          : "In VR only (Graphics' is for the TV). AUTO: 1116P\non a base PS5.";
+        else if (!s.pro && id == IT_VRGFX)
+            it.help = "QSSR settings, draw distance, volumetrics and\nGPU headroom for VR. Next VR launch.";
+        else if (!s.pro && id == IT_VRGRESET)
+            it.help = "Restore QSSR 40→60, BLEND 60 and AUTO resolution.\nFull draw distance, AUTO volumetrics and headroom.";
         g_md_rows[page][i] = it;
         g_md_rowid[page][i] = id;
     }
@@ -651,16 +640,14 @@ static void md_build_pages(const md_state &s)
     vrs[nvrs++] = IT_VRPEXPO;
     vrs[nvrs++] = IT_VRPHAZE;
     int vgfx[MD_MAX_ITEMS], nvg = 0;
-    const bool pssr = s.pro && s.v[IT_VRPUPS] == 1;
-    const bool qssr = (s.base_profile || s.pro) && !pssr;
+    const bool pssr = s.pro;
+    const bool qssr = s.base_profile && !pssr;
     const bool path = qssr && s.v[IT_VRQGEN] != VR_GEN_OFF &&
                       (s.v[IT_VRQTARGET] == VR_TARGET_4K ||
                        (s.v[IT_VRPROFILE] == VR_QSSR_40 && s.v[IT_VRQTARGET] == VR_TARGET_1440)) &&
                       (s.v[IT_VRQRENDER] == 0 || s.v[IT_VRQRENDER] == 1);
     if (pssr)
         vgfx[nvg++] = IT_VRGPRESET;
-    if (s.pro)
-        vgfx[nvg++] = IT_VRPUPS;
     if (qssr)
         vgfx[nvg++] = IT_VRQSET;
     const bool picture = qssr && s.v[IT_VRQTARGET] == VR_TARGET_1440 &&

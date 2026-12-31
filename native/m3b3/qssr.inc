@@ -285,6 +285,8 @@ static bool prepare(VkDevice dev)
 // as do MOTION's buffers. Roll back direct memory if setup fails.
 static const char *start(VmaAllocator allocator)
 {
+    if (!g_vr_profile_supported || !vr_profile_qssr(g_vr_profile))
+        return "QSSR requires a Base PS5 or Slim";
     if (!g_vr_eye || !g_fg_ready || !g_fgc_ok || !g_cmd_ring_ok || !vr_hmd_present())
         return "missing headset, MOTION or command ring";
     g_fg_check_on = data_flag(VR_TIMING_FLAG);

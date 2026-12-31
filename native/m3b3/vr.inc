@@ -119,9 +119,12 @@ static void vr_profile_init()
     g_vr_profile_supported = model == VR_MODEL_BASE;
     if (strncmp(launch, "vr\n", 3) != 0)
         return;
-    g_vr_pro_pssr = model == VR_MODEL_PRO && mode == VR_STOCK;
-    if (!g_vr_pro_pssr && !vr_profile_qssr(mode))
+    if (!vr_profile_matches_model(model, mode))
+    {
+        vr_disable_output("VR launch profile does not match this console");
         return;
+    }
+    g_vr_pro_pssr = model == VR_MODEL_PRO;
     g_vr_session_allowed = true;
     g_vr_profile = mode;
     g_vr_scene = vr_scene_for(g_vr_profile, render, target);

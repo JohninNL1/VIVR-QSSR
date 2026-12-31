@@ -7,18 +7,18 @@ left untouched for 2D. [Installation](../README.md) covers controls and logs.
 ## Automatic renderer
 
 Base and Slim require `/data/vivr/libScePsmlMfsr2b.prx`. The loader skips
-the entire mod when it is missing. A PS5 Pro defaults to PSSR with the
-original scheduler. A saved Base QSSR profile never overrides Pro detection.
+the entire mod when it is missing. PS5 Pro uses PSSR exclusively with the
+original scheduler and ignores QSSR settings and modules. If PSSR is
+unavailable, VR stays off.
 
 | Pro setting | Value |
 | --- | --- |
-| Graphics → Upscaler | PSSR by default. QSSR creates `/data/vivr/ps5-fg-vr-pro-qssr` and requires the module. Remove the flag to reset. If the module is absent the Pro launcher selects PSSR. |
 | Graphics → Render resolution | `/data/vivr/ps5-fg-vr-res` stores 35, 40, 45, 52 or 60 percent. Absent selects 45. A saved 50 maps to 52. Lower PSSR scales can be selected live up to the launch scale. |
 | Preset | PERFORMANCE 35%, BALANCED 45%, QUALITY 52% or EXTREME 60%. Pro settings expose the graphics tier, sun shadows and BVH detail. |
 
 ## QSSR settings
 
-Hold the touchpad for 0.6 seconds. Under **Graphics** open
+On Base/Slim, hold the touchpad for 0.6 seconds. Under **Graphics** open
 **QSSR settings**. From the TV use **Game patches → VR settings → VR graphics**.
 An asterisk means a change takes effect on the next launch. Close the menu to save.
 

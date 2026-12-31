@@ -873,12 +873,7 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRZOOM, VR_AIM_ZOOM_FLAG, 0.0f, 2, {0.0f, 1.0f}},
     {IT_VRAIMFOV, VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 5, {30.0f, 40.0f, 50.0f, 60.0f, 70.0f}},
     {IT_VRGAZEDY, VR_GAZE_DY_FLAG, 0.0f, 7, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f}},
-    /* the VR render resolution (the Graphics page): two rows on one switch, the Upscaler row shows one of them
-     * (mvr_upscaler_picked). TAA: 0 = AUTO, the switch removed. PSSR (kept at that scale; 52: 1984x1116, 60:
-     * 2304x1296): its default -1 is none of its values, so no pick there removes the switch (= TAA's AUTO) - but on a
-     * PS5 Pro no switch is PSSR VR_PSSR_DEFAULT (native/one/patches.inc gp_vr_res), the PSSR row's default there
-     * (mvr_dflt) */
-    {IT_VRPRES, MVR_RES_FLAG, 0.0f, 8, {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1116.0f, 1080.0f, 720.0f}},
+    /* PS5 Pro PSSR scale. No file selects VR_PSSR_DEFAULT. */
     {IT_VRPPSSR, MVR_RES_FLAG, -1.0f, 5, {35.0f, 40.0f, 45.0f, 52.0f, 60.0f}},
     /* the heat haze (the VR patches page), live: 0 = AUTO, the switch removed; 1 OFF, 2 ON (vr.inc vr_haze_poll) */
     {IT_VRPHAZE, VIVR_DIR "ps5-fg-vr-haze", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
@@ -929,8 +924,6 @@ static float mvr_dflt(const mvr_num &r)
         return 1.0f;
     return r.id == IT_VRPPSSR && g_menu_model == 2 ? (float)VR_PSSR_DEFAULT : r.dflt;
 }
-/* Pro renderer choice has its own switch, so changing it never
- * overwrites the saved PSSR scale or any of the QSSR settings. */
 /* the VR graphics page's presets (a PS5 Pro): PSSR (the PSSR row's value), the Pro graphics tier, ray-traced sun
  * shadows, BVH (the RT detail row: 0 LOW, 1 BASE, 2 PRO). QUALITY and EXTREME (the Pro's in all, at 52 / 60 %) are the
  * game's own Pro preset; the others the PS5 preset with BVH LOW (owner 2026-12-06: "i want bvh turned down again",
@@ -945,7 +938,7 @@ static const struct
  * changes */
 static int mvr_gpreset(void)
 {
-    if (g_ival[IT_VRPUPS] != 1)
+    if (g_menu_model != VR_MODEL_PRO)
         return MVR_GPRESET_CUSTOM;
     for (int k = 0; k < MVR_GPRESET_CUSTOM; k++)
         if (g_ival[IT_VRPPSSR] == MVR_GPRESETS[k].pssr && g_ival[IT_VRPROTIER] == MVR_GPRESETS[k].tier &&
@@ -958,7 +951,6 @@ static void mvr_gpreset_apply(int k)
 {
     if (k < 0 || k >= MVR_GPRESET_CUSTOM)
         return;
-    g_ival[IT_VRPUPS] = 1;
     g_ival[IT_VRPPSSR] = MVR_GPRESETS[k].pssr;
     g_ival[IT_VRPROTIER] = MVR_GPRESETS[k].tier;
     g_ival[IT_VRRTSUN] = MVR_GPRESETS[k].sun;
@@ -971,8 +963,6 @@ static void mvr_graphics_reset(void)
         mvr_gpreset_apply(1);
     else
     {
-        g_ival[IT_VRPUPS] = 0;
-        g_ival[IT_VRPRES] = 0;
         g_ival[IT_VRPROFILE] = VR_PROFILE_DEFAULT;
         g_ival[IT_VRQGEN] = VR_GEN_DEFAULT;
         g_ival[IT_VRQRENDER] = g_ival[IT_VRQTARGET] = 0;
@@ -998,17 +988,27 @@ static void mvr_put(const char *path, const char *text)
     else if (n < 0 || strcmp(t, text) != 0)
         sw_set_text(path, text);
 }
+static bool mvr_for_model(int id)
+{
+    if (id >= IT_VRPROFILE && id <= IT_VRQHISTORY)
+        return g_menu_model == VR_MODEL_BASE;
+    return id != IT_VRPPSSR || g_menu_model == VR_MODEL_PRO;
+}
 static void mvr_read(void)
 {
     char t[SW_TEXT_MAX];
     for (const mvr_num &r : MVR_NUM)
     {
+        if (!mvr_for_model(r.id))
+            continue;
         const int n = sw_text(r.path, t, sizeof(t));
         g_ival[r.id] = mvr_index(n > 0 ? strtof(t, nullptr) : mvr_dflt(r), r.v, r.n);
     }
-    g_ival[IT_VRQTARGET] = vr_target_for_input(g_ival[IT_VRQRENDER], g_ival[IT_VRQTARGET]);
-    g_ival[IT_VRPROFILE] = vr_qssr_rate(g_ival[IT_VRPROFILE]);
-    g_ival[IT_VRPUPS] = g_menu_model == VR_MODEL_PRO && !sw_on(VR_PRO_QSSR_FLAG);
+    if (g_menu_model == VR_MODEL_BASE)
+    {
+        g_ival[IT_VRQTARGET] = vr_target_for_input(g_ival[IT_VRQRENDER], g_ival[IT_VRQTARGET]);
+        g_ival[IT_VRPROFILE] = vr_qssr_rate(g_ival[IT_VRPROFILE]);
+    }
     if (g_menu_model == VR_MODEL_PRO)
     {
         const int pct = vr_pro_scale(sw_text(MVR_RES_FLAG, t, sizeof(t)) > 0 ? atoi(t) : 0);
@@ -1059,20 +1059,13 @@ static void mvr_read(void)
 static void mvr_write(void)
 {
     char s[24];
-    if (g_menu_model == VR_MODEL_PRO && g_ival[IT_VRPUPS] != g_mvr_last[IT_VRPUPS])
-    {
-        g_mvr_last[IT_VRPUPS] = g_ival[IT_VRPUPS];
-        sw_set(VR_PRO_QSSR_FLAG, !g_ival[IT_VRPUPS]);
-    }
     for (const mvr_num &r : MVR_NUM)
     {
-        if (r.id == IT_VRPRES || (r.id == IT_VRPPSSR && g_menu_model != VR_MODEL_PRO))
+        if (!mvr_for_model(r.id))
             continue;
         const int v = g_ival[r.id];
         if (v == g_mvr_last[r.id])
             continue;
-        /* OTHER is remembered too, without a write: the Render resolution rows share a switch, and the one the Upscaler
-         * set to OTHER must write again when it gets back the value it had (mvr_upscaler_picked) */
         g_mvr_last[r.id] = v;
         if (v < 0 || v >= r.n)
             continue;

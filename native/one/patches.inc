@@ -386,7 +386,7 @@ static int gp_vr_launch(int pid, uintptr_t base, int model, int use_qssr) {
     const unsigned fw = kernel_get_fw_version();
     const int eligible = !ONE_DIAG && vr_profile_supported(fw, sceKernelGetDirectMemorySize());
     int requested = VR_PROFILE_DEFAULT;
-    FILE *setting = fopen(VR_PROFILE_FLAG, "r");
+    FILE *setting = use_qssr && kind ? fopen(VR_PROFILE_FLAG, "r") : NULL;
     if (setting) {
         requested = VR_STOCK; /* malformed selection must not request the 40 fps patch */
         char value[16];
@@ -399,6 +399,10 @@ static int gp_vr_launch(int pid, uintptr_t base, int model, int use_qssr) {
         return -1;
     }
     g_gp_profile = vr_profile_select(use_qssr, kind, requested);
+    if (kind && !vr_profile_matches_model(model, g_gp_profile)) {
+        g_vi_skip = "VIVR: VR profile does not match this console. Starting VI in 2D.";
+        return -1;
+    }
     if (g_gp_profile && gp_external_fps()) {
         g_vi_skip = "VIVR: external FPS patch conflicts with QSSR. Starting VI in 2D.";
         return -1;
@@ -452,7 +456,7 @@ static int gp_psp_over(int i, char *name, size_t cap) {
 #define GP_VR_RES_FLAG VIVR_DIR "ps5-fg-vr-res"
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
     int p = 0;
-    if (g_gp_profile) {
+    if (model == GP_MODEL_BASE && vr_profile_qssr(g_gp_profile)) {
         if (vr_qssr_4k(g_gp_scene))
             snprintf(id, cap, "%s", VR_720_X3_ID);
         else if (g_gp_scene.ih == 900 && g_gp_scene.oh == 1080)
@@ -460,7 +464,7 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
         else if (g_gp_scene.ih == 720 && g_gp_scene.oh == 1440)
             snprintf(id, cap, "%s", VR_720_X2_ID);
         else
-            snprintf(id, cap, vr_profile_qssr(g_gp_profile) ? "res-qssr-%u" : "res-%u", g_gp_scene.ih);
+            snprintf(id, cap, "res-qssr-%u", g_gp_scene.ih);
         return 0; /* keep the saved resolution intact for STOCK */
     }
     if (model != GP_MODEL_PRO) {
@@ -580,12 +584,9 @@ int one_patch_game(int pid) {
             return -1;
         }
         struct stat st;
-        const int manual_qssr = model == GP_MODEL_PRO && stat(VR_PRO_QSSR_FLAG, &st) == 0;
-        const int module = stat(VR_MODULE_FILE, &st) == 0 && S_ISREG(st.st_mode);
-        const int route = vr_renderer(model, manual_qssr, module);
+        const int module = model == GP_MODEL_BASE && stat(VR_MODULE_FILE, &st) == 0 && S_ISREG(st.st_mode);
+        const int route = vr_renderer(model, module);
         use_qssr = route == VR_ROUTE_QSSR;
-        if (manual_qssr && !module)
-            out("PS5 Pro: requested QSSR module missing, selecting native PSSR.\n");
         if (route == VR_ROUTE_2D) {
             g_vi_skip = "VIVR: QSSR missing. Starting VI in 2D.\nInstall " VR_MODULE_FILE;
             return -1;
