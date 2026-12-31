@@ -581,11 +581,46 @@ __attribute__((target("avx2,clflushopt"))) static void frame_copy(void *dst, con
 
 #include "menu.inc" /* the in-game menu: pad hook, the /data switches, blended into every shown frame while open */
 
+// The TV still needs a completed flip for each real frame. In stereo
+// mode each of the four guarded TV buffers can stay black across flips.
+// Invalidate a slot whenever a real image or overlay is written to it.
+// Only the present thread owns the mask and writes the display buffers.
+static uint32_t g_black_tv_mask, g_black_tv_hdr;
+static uint64_t g_tv_copy_skips, g_tv_clears;
+__attribute__((target("avx2"))) static void black_tv_buffer(void *dst, size_t bytes, bool hdr)
+{
+    // Opaque black in packed HDR10 and SDR. Stream full cache lines,
+    // just as frame_copy does, before passing the buffer to VideoOut.
+    const __m256i black = _mm256_set1_epi32(hdr ? (int)0xc0000000u : (int)0xff000000u);
+    for (size_t i = 0; i < bytes / 32; ++i)
+        _mm256_stream_si256((__m256i *)dst + i, black);
+    _mm_sfence();
+}
+
 /* our buffer b, filled from src, flipped; true when VideoOut took it */
 static bool show(int32_t handle, uint32_t b, const void *src, bool gpu_src, int32_t mode, int64_t arg, int tries,
-                 int32_t *rc_out)
+                 int32_t *rc_out, bool blank_tv = false)
 {
-    menu_frame_copy((void *)(uintptr_t)g_our_bufs[b], src, (size_t)g_buf_bytes, gpu_src); /* frame_copy (+ the menu) */
+    void *dst = (void *)(uintptr_t)g_our_bufs[b];
+    const uint32_t slot = 1u << b;
+    if (blank_tv && g_buf_bytes == MENU_FRAME_BYTES && !(uintptr_t(dst) & 31u))
+    {
+        const bool hdr = menu_hdr_now();
+        if (!(g_black_tv_mask & slot) || !!(g_black_tv_hdr & slot) != hdr)
+        {
+            black_tv_buffer(dst, (size_t)g_buf_bytes, hdr);
+            g_black_tv_hdr = hdr ? g_black_tv_hdr | slot : g_black_tv_hdr & ~slot;
+            g_black_tv_mask |= slot;
+            g_tv_clears++;
+        }
+        g_tv_copy_skips++;
+        g_menu_last_show = tsc(); // the VR panel still takes pad input
+    }
+    else
+    {
+        g_black_tv_mask &= ~slot;
+        menu_frame_copy(dst, src, (size_t)g_buf_bytes, gpu_src);
+    }
     const int32_t rc = flip_retry(handle, (int32_t)(g_our_start + b), mode, arg, tries);
     if (rc_out)
         *rc_out = rc;
@@ -968,6 +1003,8 @@ static void label_counters_append(void)
 {
     inline_counters_append();
     copyin_counters_append();
+    flog(VIVR_DIR "ps5-lsfg-run.txt", "TV: skipped copies %llu clears %llu\n",
+         (unsigned long long)g_tv_copy_skips, (unsigned long long)g_tv_clears);
     flog(VIVR_DIR "ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
          "last_present_us %llu | copies %llu flush_ms %llu stream_ms %llu\n",
@@ -1298,7 +1335,13 @@ static void present_now(const present_job &j)
     {
         const uint32_t b = take_buffer(h);
         int32_t rc = 0;
-        (void)show(h, b, j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
+        bool blank_tv = false;
+#if G6_VR
+        blank_tv = to_headset && !capture && vr_panel_wanted() &&
+                   __atomic_load_n(&g_vr_latest, __ATOMIC_ACQUIRE) >= VR_EYE_BASE &&
+                   __atomic_load_n(&g_vr_tv_off, __ATOMIC_ACQUIRE);
+#endif
+        (void)show(h, b, j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc, blank_tv);
 #if G6_VR
         if (rc == 0 && !to_headset)
             vr_shown((int32_t)b);

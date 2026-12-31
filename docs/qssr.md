@@ -292,7 +292,7 @@ for this mode. The cause of the DEV.4 blackout is still unknown.
 
 MOTION provides motion and depth for the headset. FSR 3.1 frame interpolation is a TV option.
 The base build excludes Pro presets and live PSSR controls. The experimental profiles use six
-eye slots and size depth history to the render input. The TV gets a copy of the real frames.
+eye slots and size depth history to the render input. The TV receives real frames by default. DEV.4 can reuse black display buffers during stereo instead.
 The default eye scale is 1.0. Remove custom eye scale settings for a matched comparison.
 
 ### What the executable establishes
@@ -391,3 +391,36 @@ waterfront view from the TV source after measurement. Without eye tracking,
 the foveation centre falls back to the middle. These measurements verify
 rendering and submissions only. They cannot verify lit panels, worn-headset
 performance, perceived stereo or comfort.
+
+## DEV.4 TV picture and presentation cost
+
+On a base PS5 on 31 December 2026, two Enhanced sessions used HDR, BLEND 60,
+720p → 1440p and a 40 fps game cap. Four 20-second windows per session
+followed a settling period after each setting change. The second session
+reversed the order. The game counters refresh periodically, so their spans
+differ slightly from the host windows.
+
+| TV picture | Per-window game fps in session order | Pooled game fps | Presentation thread per real frame |
+| --- | --- | ---: | ---: |
+| ON | 39.95, 34.66, 38.42, 38.28 | 37.81 | 5.376 ms |
+| OFF | 38.82, 38.77, 39.96, 35.58 | 38.30 | 0.057 ms |
+
+OFF avoids a host read and write of 33,423,360 bytes each per real frame.
+At 40 fps that is 2.67 GB/s of nominal copy traffic. This is arithmetic,
+not a hardware bandwidth measurement. Presentation overlaps the GPU.
+Timing includes presentation and any waits, not just memory operations.
+All three complete OFF copy-counter windows had zero normal copies and
+continued submitting TV flips. The first OFF starting sample was truncated
+after the frame and timing fields, so it contributes no copy-count data.
+
+QSSR completions advanced and all sampled camera modes were first person.
+The headset initially reported unmounted. This tests stereo rendering and
+submission. It does not establish panel visibility, active eye tracking,
+comfort or the appearance at the lenses. The scene changed over time and the
+last window was slowest in both sessions. There is no consistent fps gain.
+Use OFF if nobody needs the TV image. The default is ON.
+
+Both DEV.4 sessions also passed the 55-second exit observation, bringing
+the delayed total to five. Both reproduced the slow A53MM suspension warning
+and subsequently started the next loader. The immediate cause of the earlier
+disconnects remains unknown. No stability claim is implied for repeated use.

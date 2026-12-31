@@ -269,7 +269,7 @@ front of you as a panel with a green **VR** mark. Most rows apply at once; graph
 
 | Page | Rows |
 |---|---|
-| **VR picture** | Dark-area lift, HDR white (with HDR on), Edge fade, Eye resolution, HUD in view (OFF / NEAR / MID / EDGE), UI in front |
+| **VR picture** | Dark-area lift, HDR white (with HDR on), Edge fade, Eye resolution, HUD in view (OFF / NEAR / MID / EDGE), UI in front, TV picture |
 | **VR 3D & head** | 3D strength, Nearest depth, Gaps, Screen size, Wide 3rd person, Stick turns, Head turns camera, More head & ride: Head in generated frames, First-person start, Run direction, Tilt stereo |
 | **VR eyes** | Foveation (OFF, 5° – 20°), Foveation type (EYE TRACKED / STATIONARY), Gaze ring, Gaze height |
 | **VR aim** | Aim follows head (OFF / AIM / GUN / SMOOTH), Aim in 3rd person, Aim zoom, Aim field of view, Aiming eye, Aim pull-back, Phone distance, Scope view |
@@ -321,6 +321,16 @@ VR launch and the full graphics table per console and preset are in [docs/SETTIN
 Put patches in the PS Patch System's XML format in `/data/vivr/ps5-fg-patches/` and switch them on under Game patches >
 Your XML patches. The page also lists the PS Patch System's own entries: those switched on there show
 **ON - PS PATCH** (read-only); the rest can be switched on here.
+
+### TV picture during VR
+
+**VR picture → TV picture → OFF** keeps the TV black while stereo pairs are
+active. This skips copying the full game frame for the TV. VI still submits
+display flips for timing. The headset menu stays active. The TV can show
+the game during startup, capture, or fallback, and returns to normal outside
+stereo mode. This is a performance option, not a privacy control. ON is
+the default and changes apply live. [Base PS5 measurements](docs/qssr.md#dev4-tv-picture-and-presentation-cost)
+show a large reduction in presentation-thread work but no consistent game fps gain.
 
 ## Tips for the best picture
 

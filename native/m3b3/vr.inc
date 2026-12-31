@@ -224,6 +224,8 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
 /* UI over the world in front (vrstereo.comp ui_disparity, pc.phase bit 6 of the mark pass; owner 2026-12-06: "In game
  * contextual UI renders too close to object so edges cover text"): present = the UI takes the depth of whatever is
  * under it, as before. Needs the UI layer mapped (ps5-fg-uidesc.txt or a built-in descriptor). Live */
+#define VR_TV_OFF_FLAG VIVR_DIR "ps5-fg-vr-tv-off"
+static bool g_vr_tv_off;
 #define VR_UI_DEPTH_OFF_FLAG VIVR_DIR "ps5-fg-vr-ui-depth-off"
 #define VR_UI_DEPTH_SHOW_FLAG VIVR_DIR "ps5-fg-vr-ui-depth-show" /* present: the UI tinted green (pc.phase bit 7). Live */
 /* how far in the HUD is drawn (vrstereo.comp hud_at): the strips' outer edges at this share of the nose-side tangent,
@@ -5762,6 +5764,12 @@ static bool vr_poll_flag(void)
     g_vr_hud = !sw_on(VR_HUD_OFF_FLAG);
     g_vr_edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, 0.0f, 0.0f, 1.0f) >= 0.5f;
     g_vr_ui_depth = !sw_on(VR_UI_DEPTH_OFF_FLAG);
+    const bool tv_off = sw_on(VR_TV_OFF_FLAG);
+    if (tv_off != __atomic_load_n(&g_vr_tv_off, __ATOMIC_RELAXED))
+    {
+        __atomic_store_n(&g_vr_tv_off, tv_off, __ATOMIC_RELEASE);
+        flog(VR_LOG, "stereo: TV picture %s\n", tv_off ? "off" : "on");
+    }
     g_vr_ui_show = sw_on(VR_UI_DEPTH_SHOW_FLAG);
     vr_haze_poll();
     vr_ui_poll(g_vr_hud);

@@ -35,7 +35,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.3.1-DEV.3" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
+#define MD_VERSION "V0.3.1-DEV.4" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -82,6 +82,7 @@ enum
     IT_VRLENS,
     IT_VRHUD, /* the HUD pulled into view (vrstereo.comp hud_at): VR_HUD_OFF_FLAG */
     IT_VRUIDEPTH, /* the UI in front (vrstereo.comp ui_disparity): not vr.inc VR_UI_DEPTH_OFF_FLAG */
+    IT_VRTV, /* TV picture during stereo output */
     IT_VRIPD, /* VR 3D & head */
     IT_VRCAP,
     IT_VRGAPS,
@@ -286,6 +287,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "The minimap, bars, money and phone drawn again where\nyou can see them; NEAR is the closest. At once."},
     {"▣", "UI in front", 2, {"ON", "OFF"},
      "Prompts and markers sit in front of what is beside\nthem, so object edges do not cover them. At once."},
+    {"▦", "TV picture", 2, {"ON", "OFF"},
+     "OFF shows black on the TV while stereo is active.\nThe headset menu stays available. Applies live."},
     {"▦", "3D strength", 5, {"FLAT", "45 MM", "55 MM", "63 MM", "72 MM", "OTHER"},
      "The eyes' distance the depth is made for; FLAT is the\nTV picture in both eyes. Applies at once."},
     {"◷", "Nearest depth", 4, {"64", "96", "128", "160", "OTHER"},
@@ -689,6 +692,7 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRHUD;
     pic[npic++] = IT_VRUIDEPTH;
+    pic[npic++] = IT_VRTV;
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
