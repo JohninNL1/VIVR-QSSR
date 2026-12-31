@@ -27,7 +27,7 @@
 #include "fw_profiles.h"
 #include "proc_write.h"
 
-#define TITLE_ID "PPSA38500"
+#include "../vi_titles.h"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define VA_REG_STUB 0x8f678e0u
 #define VA_REG_GOT 0xa3eaa28u
@@ -122,15 +122,14 @@ static pid_t find_game(void) {
         app_info_t ai;
         memset(&ai, 0, sizeof(ai));
         if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL)
-            for (size_t o = 0; o + 9 <= sizeof(ai); o++)
-                if (memcmp((const char *)&ai + o, TITLE_ID, 9) == 0)
-                    found = ki->ki_pid;
+            if (vi_title(&ai, sizeof(ai)))
+                found = ki->ki_pid;
         p += ki->ki_structsize;
     }
     free(buf);
     return found;
 }
-/* While no PPSA38500 game is found: name what does run, once per title ID - a game under another title ID (another
+/* While no VI game is found: name what does run, once per title ID - a game under another title ID (another
  * region, a repack) or ours under another process name would otherwise be a silent wait. Read-only. */
 static int looks_like_title_id(const char *s) {
     for (int k = 0; k < 4; k++)
@@ -174,7 +173,7 @@ static void report_other_games(void) {
             }
         }
         if (air == 0 && looks_like_title_id(ai.title_id)) {
-            const int ours = memcmp(ai.title_id, TITLE_ID, 9) == 0, eboot = strstr(ki->ki_comm, "eboot") != NULL;
+            const int ours = vi_title(ai.title_id, sizeof(ai.title_id)) != NULL, eboot = strstr(ki->ki_comm, "eboot") != NULL;
             int known = 0;
             for (int k = 0; k < nseen; k++)
                 known |= memcmp(seen[k], ai.title_id, 9) == 0;
@@ -184,10 +183,10 @@ static void report_other_games(void) {
                     seen[nseen++][9] = 0;
                     if (ours)
                         out("%s is running as \"%.19s\" (pid %d), not as an eboot process: not recognised as the game\n",
-                            TITLE_ID, ki->ki_comm, (int)ki->ki_pid);
+                            ai.title_id, ki->ki_comm, (int)ki->ki_pid);
                     else
-                        out("a game is running with title ID %.9s (pid %d), not %s: this build only knows %s, nothing "
-                            "is done to it\n", ai.title_id, (int)ki->ki_pid, TITLE_ID, TITLE_ID);
+                        out("other game %.9s (pid %d), waiting for " VI_TITLE_01547 " or " VI_TITLE_38500 "\n",
+                            ai.title_id, (int)ki->ki_pid);
                 }
             }
         }
@@ -517,7 +516,7 @@ int main(void) {
         if (pid > 0 && pid != patched) {
             const int result = M2INJ_PATCH((int)pid);
             if (result < 0)
-                return 4; /* unsupported hardware, no game changes */
+                return 4; /* preflight declined, leave VI in 2D */
             if (result == 0) {
                 if (tell)
                     out("found the game (pid %d) %d s ago, but its code cannot be read yet for the game patches - still "

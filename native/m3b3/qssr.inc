@@ -20,7 +20,7 @@ extern "C" int sceKernelGetSystemSwVersion(QssrSwVersion *);
 
 namespace vq
 {
-constexpr const char *path = VIVR_DIR "libScePsmlMfsr2b.prx";
+constexpr const char *path = VR_MODULE_FILE;
 constexpr const char *logfile = VIVR_DIR "ps5-worker.txt";
 static unsigned iw, ih, ow, oh, pixels, planes, workspace;
 constexpr unsigned block = 0x40000, stride = block + 0x10000;
@@ -59,7 +59,7 @@ static VkPipeline pipeline;
 static VkPipelineLayout layout;
 static VkDescriptorSet set;
 static uint8_t *memory;
-static bool ready, sampleLayout;
+static bool ready;
 struct Pass
 {
     uint32_t words[128];
@@ -420,13 +420,11 @@ static void boot(void *arg)
     lsfg_heap_scope(-1);
     if (reason)
     {
-        __atomic_store_n(&g_vr_q_status, VR_Q_TAA, __ATOMIC_RELEASE);
-        if (iw && g_mv_orig == MV_APPLY_ORIG)
-            __atomic_store_n(&sampleLayout, true, __ATOMIC_RELEASE);
+        vr_disable_output(reason);
     }
     __atomic_store_n(&g_fg_early_ready, !reason, __ATOMIC_RELEASE);
     __atomic_store_n(&ready, !reason, __ATOMIC_RELEASE);
-    flog(logfile, "QSSR: %s (%s)\n", !reason ? "ready" : "using game TAA",
+    flog(logfile, "QSSR: %s (%s)\n", !reason ? "ready" : "VR disabled, TV only",
          reason ? reason : "native scene to game UAV");
 }
 
@@ -802,11 +800,8 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
 static uint64_t apply(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
 {
     const auto game = reinterpret_cast<mv_fn6_t>(g_mv_orig);
-    // If initialization failed, inspect one untouched apply to distinguish
-    // loader failures from an incompatible game layout. Never dispatch then.
     const bool running = __atomic_load_n(&ready, __ATOMIC_ACQUIRE);
-    if (!running && (!__atomic_load_n(&sampleLayout, __ATOMIC_ACQUIRE) || !vr_active() || g_dcbp_state ||
-                     !__atomic_exchange_n(&sampleLayout, false, __ATOMIC_ACQ_REL)))
+    if (!running)
         return game(a, b, c, d, e, f);
     Target target{};
     const bool active = !stopped && vr_active() && sceAgcCbNop && !g_dcbp_state;
@@ -834,9 +829,17 @@ static uint64_t apply(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e
     if (active)
     {
         ++calls;
-        misses = why ? misses + 1 : 0;
+        // Menus and auxiliary views may omit the scene for many frames.
+        // They do not represent a failed reconstruction of the world.
+        misses = why && !target.extra && !g_vr_paused ? misses + 1 : 0;
+        // Brief layout changes occur during menus and loading. A terminal
+        // failure or sustained loss of the renderer ends VR for this launch.
         if (stopped || misses >= 60)
-            __atomic_store_n(&g_vr_q_status, VR_Q_TAA, __ATOMIC_RELEASE);
+        {
+            stopped = true;
+            __atomic_store_n(&ready, false, __ATOMIC_RELEASE);
+            vr_disable_output(why ? why : "QSSR stopped");
+        }
     }
     if (active && (calls == 1 || calls % 900 == 0 || misses == 60 || (why && stopped && misses == 1)))
     {

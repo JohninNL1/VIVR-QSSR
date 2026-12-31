@@ -35,7 +35,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.3.1-DEV.5" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
+#define MD_VERSION "V0.3.1-DEV.6" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -400,8 +400,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "REVERSED keeps depth precision. NATIVE tests\ndirect game textures without staging planes.", false, true},
     {"▦", "Map history", 2, {"OFF", "ON", "OTHER"},
      "Refresh the game's map background when a\nmatching history surface is available.", false, true},
-    {"▦", "Upscaler", 2, {"TAA", "PSSR"},
-     "TAA: the game's own upscaling. PSSR (Pro default): AI\nupscaling, with live render resolution switches.", false, true},
+    {"▦", "Upscaler", 2, {"QSSR", "PSSR"},
+     "PSSR is automatic on Pro. QSSR needs a separate\nmodule. Restart the game to change upscalers.", false, true},
     {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1116P", "1080P", "720P", "OTHER"},
      "In VR only (Graphics' is for the TV). AUTO: PSSR 45%\non a Pro, 1116P base.", false, true},
     {"▦", "Render resolution", 5, {"35%", "40%", "45%", "52%", "60%", "OTHER"},
@@ -613,7 +613,6 @@ static void md_build_pages(const md_state &s)
         tuning[n++] = IT_LSFGHDR;
     tuning[n++] = IT_SAVE;
     const bool vr = G6_VR && s.v[IT_VR] != 0 && !s.no_headset;
-    const int vr_res = IT_VRPRES;
     int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO}, np = 3;
     int gfx[MD_MAX_ITEMS], ng = 0;
     int vrs[MD_MAX_ITEMS], nvrs = 0;
@@ -621,6 +620,8 @@ static void md_build_pages(const md_state &s)
     /* Graphics: the TV's (a flat launch's) rows; the headset's are on VR graphics (11), where Graphics goes in VR */
     gfx[ng++] = IT_RES;
     gfx[ng++] = IT_DRAWDIST;
+    if (s.pro)
+        gfx[ng++] = IT_PROLOOK;
     if (vr)
     {
         /* the headset: VR profile owns the headset cadence. No TV Preset or Mode, no
@@ -650,13 +651,16 @@ static void md_build_pages(const md_state &s)
     vrs[nvrs++] = IT_VRPEXPO;
     vrs[nvrs++] = IT_VRPHAZE;
     int vgfx[MD_MAX_ITEMS], nvg = 0;
-    const bool qssr = s.base_profile && vr_profile_qssr(s.v[IT_VRPROFILE]);
+    const bool pssr = s.pro && s.v[IT_VRPUPS] == 1;
+    const bool qssr = (s.base_profile || s.pro) && !pssr;
     const bool path = qssr && s.v[IT_VRQGEN] != VR_GEN_OFF &&
                       (s.v[IT_VRQTARGET] == VR_TARGET_4K ||
                        (s.v[IT_VRPROFILE] == VR_QSSR_40 && s.v[IT_VRQTARGET] == VR_TARGET_1440)) &&
                       (s.v[IT_VRQRENDER] == 0 || s.v[IT_VRQRENDER] == 1);
-    if (s.base_profile)
-        vgfx[nvg++] = IT_VRPROFILE;
+    if (pssr)
+        vgfx[nvg++] = IT_VRGPRESET;
+    if (s.pro)
+        vgfx[nvg++] = IT_VRPUPS;
     if (qssr)
         vgfx[nvg++] = IT_VRQSET;
     const bool picture = qssr && s.v[IT_VRQTARGET] == VR_TARGET_1440 &&
@@ -672,8 +676,11 @@ static void md_build_pages(const md_state &s)
                                       IT_VRQEYE, IT_VRQJITTER, IT_VRQINPUT, IT_VRQHISTORY};
     static_assert(sizeof(pictureRows) / sizeof(int) <= MD_MAX_ITEMS);
     md_page_set(MD_QPICTURE_PAGE, pictureRows, picture ? sizeof(pictureRows) / sizeof(int) : 0, s);
-    if (!vr_profile_select(s.base_profile, 1, s.v[IT_VRPROFILE]))
-        vgfx[nvg++] = vr_res;
+    if (pssr)
+    {
+        vgfx[nvg++] = IT_VRPPSSR;
+        vgfx[nvg++] = IT_VRPROSET;
+    }
     vgfx[nvg++] = IT_DRAWDIST;
     vgfx[nvg++] = IT_VRPVOL;
     vgfx[nvg++] = IT_VRPHEAD;
@@ -720,7 +727,8 @@ static void md_build_pages(const md_state &s)
     md_page_set(MD_PERIPH_PAGE, PERIPH, (int)(sizeof(PERIPH) / sizeof(PERIPH[0])), s);
     md_page_set(10, vrs, nvrs, s);
     md_page_set(11, vgfx, nvg, s);
-    md_page_set(12, nullptr, 0, s); /* retired Pro settings page */
+    static const int PROSET[] = {IT_VRPROTIER, IT_VRRTSUN, IT_VRBVH};
+    md_page_set(12, PROSET, pssr ? 3 : 0, s);
     static const int DISC[] = {IT_DISC1, IT_DISC2, IT_DISC3, IT_DISCOK};
     md_page_set(MD_DISC_PAGE, DISC, (int)(sizeof(DISC) / sizeof(DISC[0])), s);
 
@@ -739,6 +747,7 @@ static void md_build_pages(const md_state &s)
                   (id < IT_VRQQUALITY || id > IT_VRQHISTORY ||
                    (picture && (id == IT_VRQQUALITY || s.v[IT_VRQQUALITY] == 1))) &&
                   (id != IT_VR40FG || path) && id != IT_VRQFPS &&
+                  (id != IT_VRPROFILE || qssr) && (id != IT_VRPPSSR || pssr) &&
                   (qssr || (id != IT_VRQRENDER && id != IT_VRQTARGET && id != IT_VRQGEN)) &&
                   s.v[id] != s_launch_v[id] && !(id == IT_VRPPSSR && md_pssr_live(s.v[id], s.vr_pssr_launch));
     g_md_restart_pending = pending;

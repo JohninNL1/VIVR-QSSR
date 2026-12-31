@@ -22,7 +22,15 @@
 #define UP_APPVER "01.002.001" /* the build every address here is for (game_patches.h, fingerprint.h) */
 /* the paths: overridable for the host test (tests/user_patches_test.c) */
 #ifndef UP_PSP_XML
-#define UP_PSP_XML "/data/user/patches/xml_prospero/" TITLE_ID ".xml"
+#define UP_TITLE g_vi_title
+static char up_psp_path[80], up_psp_shown[48], up_psp_leaf[16];
+#define UP_PSP_XML up_psp_path
+#define UP_PSP_SHOWN up_psp_shown
+#define UP_PSP_LEAF up_psp_leaf
+#else
+#define UP_TITLE TITLE_ID
+#define UP_PSP_SHOWN "xml_prospero/" TITLE_ID ".xml"
+#define UP_PSP_LEAF TITLE_ID ".xml"
 #endif
 #ifndef UP_DIR
 #define UP_DIR VIVR_DIR "ps5-fg-patches"
@@ -196,7 +204,7 @@ static int up_psp_hash(const char *buf, const struct xp_entry *e, uint32_t *out)
         t--;
     xp_attr_text(t, buf + e->body, "Title", title, sizeof(title));
     const char *name = strcmp(e->name, "(no name)") ? e->name : "";
-    *out = up_sid("xml_prospero") ^ up_sid(TITLE_ID ".xml") ^ up_sid(name) ^ up_sid(title) ^ up_sid(e->appelf) ^
+    *out = up_sid("xml_prospero") ^ up_sid(UP_PSP_LEAF) ^ up_sid(name) ^ up_sid(title) ^ up_sid(e->appelf) ^
            up_sid(ver);
     return 1;
 }
@@ -252,9 +260,9 @@ static void up_load_file(const char *path, const char *shown) {
         return;
     }
     b[got] = 0;
-    const int t = xp_title_ok(b, got, TITLE_ID);
+    const int t = xp_title_ok(b, got, UP_TITLE);
     if (t == 0) {
-        out("your patches: %s is for other games (no " TITLE_ID " in its TitleID list) - skipped\n", shown);
+        out("your patches: %s omits %s - skipped\n", shown, UP_TITLE);
         free(b);
         return;
     }
@@ -263,7 +271,7 @@ static void up_load_file(const char *path, const char *shown) {
     up_files[f].buf = b, up_files[f].len = got;
     size_t pos = 0;
     int listed = 0, dup = 0;
-    const int is_psp = strcmp(shown, "xml_prospero/" TITLE_ID ".xml") == 0;
+    const int is_psp = strcmp(shown, UP_PSP_SHOWN) == 0;
     const char *sw = is_psp ? up_psp_switches() : NULL;
     struct up_ent *u;
     while (up_n < UP_MAX && (u = &up_ents[up_n], xp_next_entry(b, got, &pos, &u->e))) {
@@ -317,7 +325,12 @@ static void up_load(void) {
     for (int f = 0; f < up_nfiles; f++)
         free(up_files[f].buf);
     up_nfiles = up_n = up_want = 0;
-    up_load_file(UP_PSP_XML, "xml_prospero/" TITLE_ID ".xml");
+#ifndef TITLE_ID
+    snprintf(up_psp_leaf, sizeof(up_psp_leaf), "%.9s.xml", UP_TITLE);
+    snprintf(up_psp_shown, sizeof(up_psp_shown), "xml_prospero/%s", up_psp_leaf);
+    snprintf(up_psp_path, sizeof(up_psp_path), "/data/user/patches/%s", up_psp_shown);
+#endif
+    up_load_file(UP_PSP_XML, UP_PSP_SHOWN);
     static char names[UP_MAX_FILES][64];
     int nn = 0;
     DIR *d = opendir(UP_DIR);
@@ -456,7 +469,7 @@ static int up_psp_ranges(uint32_t lo, uint32_t hi, uint32_t *va, uint32_t *len, 
     const char *sw = up_psp_switches();
     if (!sw)
         return 0; /* no switches file: nothing switched on there */
-    const char *psp = "xml_prospero/" TITLE_ID ".xml";
+    const char *psp = UP_PSP_SHOWN;
     int f = 0;
     while (f < up_nfiles && strcmp(up_files[f].name, psp) != 0)
         f++;
@@ -493,7 +506,7 @@ static int up_psp_touches(uint32_t lo, uint32_t hi, char *name, size_t cap) {
     const char *sw = up_psp_switches();
     if (!sw)
         return 0;
-    const char *psp = "xml_prospero/" TITLE_ID ".xml";
+    const char *psp = UP_PSP_SHOWN;
     int f = 0;
     while (f < up_nfiles && strcmp(up_files[f].name, psp) != 0)
         f++;
@@ -540,7 +553,7 @@ static int up_psp_names(uint32_t lo, uint32_t hi, char *out, size_t cap) {
     const char *sw = up_psp_switches();
     if (!sw)
         return 0;
-    const char *psp = "xml_prospero/" TITLE_ID ".xml";
+    const char *psp = UP_PSP_SHOWN;
     int f = 0;
     while (f < up_nfiles && strcmp(up_files[f].name, psp) != 0)
         f++;

@@ -32,14 +32,11 @@
  * consoles, 13654 MiB on a Pro (the game's own sceKernelGetDirectMemorySize in the logs). The line sits between the
  * two; a reading below 8 GiB is not trusted (it would mean this process sees another budget) and changes nothing. */
 int64_t sceKernelGetDirectMemorySize(void); /* libkernel (ps5platform/kernel.h) */
-#define GP_DMS_BASE_MAX (INT64_C(13056) << 20) /* 12.75 GiB */
-#define GP_DMS_PLAUSIBLE (INT64_C(8) << 30)
-enum { GP_MODEL_UNKNOWN, GP_MODEL_BASE, GP_MODEL_PRO };
-/* the console by its direct memory; *mib = what this process reads */
+enum { GP_MODEL_UNKNOWN = VR_MODEL_UNKNOWN, GP_MODEL_BASE = VR_MODEL_BASE, GP_MODEL_PRO = VR_MODEL_PRO };
 static int gp_model(int64_t *mib) {
     const int64_t dms = sceKernelGetDirectMemorySize();
     *mib = dms >> 20;
-    return dms < GP_DMS_PLAUSIBLE ? GP_MODEL_UNKNOWN : dms < GP_DMS_BASE_MAX ? GP_MODEL_BASE : GP_MODEL_PRO;
+    return vr_model(dms);
 }
 /* the base PS5's memory recipe at run time (part_m2inj.c): never 13.60's native (Pro) recipe. Releases are one build for
  * both consoles; up to v0.2.2 only a SF_POOL_BYTES=0 build was a base PS5's */
@@ -81,7 +78,8 @@ static const uint8_t GP_PSSR_ORIG[16] = {0xff, 0x25, 0x0a, 0x33, 0x48, 0x01, 0x6
                                          0x01, 0x00, 0x00, 0xe9, 0x80, 0xef, 0xff, 0xff}; /* jmp [GOT]; push; jmp PLT0 */
 static const uint8_t GP_PSSR_OFF[3] = {0x31, 0xc0, 0xc3};                               /* xor eax,eax; ret */
 static int gp_keep_pssr(void) {
-    return 0; /* Base build ignores saved Pro switches. */
+    struct stat st;
+    return stat(VIVR_DIR "ps5-fg-keep-pssr", &st) == 0;
 }
 /* read-only, before anything is written: can PSSR be live at this launch? (say: log the finding) */
 enum { GP_PSSR_UNREADABLE = -2, GP_PSSR_NO = -1, GP_PSSR_LIVE = 0, GP_PSSR_RESTORE = 1 };
@@ -97,7 +95,7 @@ static int gp_pssr_plan(pid_t pid, uintptr_t base, int say) {
     if (memcmp(cur, GP_PSSR_OFF, 3) != 0 || memcmp(cur + 3, GP_PSSR_ORIG + 3, sizeof(cur) - 3) != 0) {
         if (say)
             out("PSSR: the check at %#x holds %02x %02x %02x %02x ... (not the game's, not \"PSSR off\") - left as it "
-                "is; frame generation goes on with the other upscaler, GPU memory stays as it is\n", GP_PSSR_STUB,
+                "is; no PSSR available on this launch\n", GP_PSSR_STUB,
                 cur[0], cur[1], cur[2], cur[3]);
         return GP_PSSR_NO;
     }
@@ -112,7 +110,7 @@ static int gp_pssr_plan(pid_t pid, uintptr_t base, int say) {
         const int no = linked && rd(pid, (uintptr_t)tgt, fn, sizeof(fn)) == 0 && memcmp(fn, GP_PSSR_OFF, 3) == 0;
         if (say)
             out("PSSR: this copy took PSSR out - the check's import slot %#lx %s%s: PSSR cannot be switched on in this "
-                "copy; frame generation goes on with the other upscaler, GPU memory stays as it is\n",
+                "copy; no PSSR available on this launch\n",
                 (unsigned long)got, !linked ? "is empty" : no ? "points at a function that always answers \"no PSSR\""
                                                               : "points at code of its own",
                 !linked ? "" : no ? " (a backport's)" : "");
@@ -365,7 +363,7 @@ static int gp_taa_matches(int pid, uintptr_t base) {
     }
     return 1;
 }
-static int gp_vr_launch(int pid, uintptr_t base) {
+static int gp_vr_launch(int pid, uintptr_t base, int model, int use_qssr) {
     static int for_pid = -1, kind = 0;
     if (pid == for_pid)
         return kind;
@@ -396,15 +394,21 @@ static int gp_vr_launch(int pid, uintptr_t base) {
             requested = value[0] - '0';
         fclose(setting);
     }
-    g_gp_profile = vr_profile_select(eligible, kind, requested);
+    if (kind && !eligible) {
+        g_vi_skip = "VIVR: unsupported VR launch. Starting VI in 2D.";
+        return -1;
+    }
+    g_gp_profile = vr_profile_select(use_qssr, kind, requested);
     if (g_gp_profile && gp_external_fps()) {
-        out("VR: external FPS patch selected, leaving the experimental profile off for this launch\n");
-        g_gp_profile = VR_STOCK;
+        g_vi_skip = "VIVR: external FPS patch conflicts with QSSR. Starting VI in 2D.";
+        return -1;
     }
-    if (vr_profile_qssr(g_gp_profile) && !gp_taa_matches(pid, base)) {
-        out("VR: TAA code differs or unreadable, keeping the 60 FPS profile without QSSR\n");
-        g_gp_profile = VR_60;
+    if (g_gp_profile && !gp_taa_matches(pid, base)) {
+        g_vi_skip = "VIVR: QSSR renderer does not match. Starting VI in 2D.";
+        return -1;
     }
+    out("VIVR: %s, %s\n", model == GP_MODEL_PRO ? "PS5 Pro" : "base PS5 / Slim",
+        kind ? (g_gp_profile ? "QSSR" : "PSSR") : "2D");
     unsigned render = 0, target = 1440, gen = VR_GEN_DEFAULT;
     if (vr_profile_qssr(g_gp_profile)) {
         render = gp_qssr_number(VR_RENDER_FLAG, 0);
@@ -421,15 +425,15 @@ static int gp_vr_launch(int pid, uintptr_t base) {
         if (fclose(f) != 0)
             saved = 0;
     }
-    if (g_gp_profile && !saved) {
-        out("VR: could not save the profile for the module, keeping stock settings\n");
-        g_gp_profile = VR_STOCK;
+    if (kind && !saved) {
+        g_vi_skip = "VIVR: could not save the VR launch profile. Starting VI in 2D.";
+        return -1;
     }
     if (g_gp_profile) {
         unsigned fps = vr_profile_fps(g_gp_profile);
         out("VR: game %u fps, %u stereo pairs/s, %s, %up to %up, %s\n",
-            fps, gen ? 60u : fps, vr_profile_qssr(g_gp_profile) ? "QSSR requested" : "TAA",
-            g_gp_scene.ih, vr_profile_qssr(g_gp_profile) ? g_gp_scene.oh : g_gp_scene.ih,
+            fps, gen ? 60u : fps, "QSSR requested",
+            g_gp_scene.ih, g_gp_scene.oh,
             gen == VR_GEN_OFF ? "generation off" : gen == VR_GEN_WARP ? "single-source warp" : "motion blend");
     }
     return kind;
@@ -443,14 +447,8 @@ static int gp_psp_over(int i, char *name, size_t cap) {
     }
     return 0;
 }
-/* the render resolution of a VR launch: /data/vivr/ps5-fg-vr-res (the headset menu's Graphics page) - 1440 = the game's
- * own, 1368 / 1344 / 1296 / 1116 / 1080 / 720, or 35 / 40 / 45 / 52 = PSSR kept at that scale (a Pro: 3840x2160 times it
- * rendered and upscaled by PSSR to 4K, pssr-NN, Pro preset; 52 is 31/60, 1984x1116); absent = PSSR 45 % on a Pro
- * (GP_VR_PSSR_DEFAULT), 1116p on a base PS5 (~60% of a Pro's GPU, and the eye images; not 1080p: at exactly 1920x1080
- * the game puts its HUD target on the motion vectors' memory while the HUD is up - upstream b873742, base PS5: 23-25 %
- * garbage, 1116p 0 % - and the VR generator has no passthrough for it: blocks in the generated frames), 1296p on a
- * console not known. The player's own Render resolution (/data/vivr/ps5-fg-patch-res-*) is a flat launch's. Its patch
- * id into id ("" = none); 1: PSSR kept */
+/* Original VIVR Pro scale and preset settings do not override the
+ * independently saved QSSR input and target. */
 #define GP_VR_RES_FLAG VIVR_DIR "ps5-fg-vr-res"
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
     int p = 0;
@@ -465,24 +463,16 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
             snprintf(id, cap, vr_profile_qssr(g_gp_profile) ? "res-qssr-%u" : "res-%u", g_gp_scene.ih);
         return 0; /* keep the saved resolution intact for STOCK */
     }
-    FILE *f = fopen(GP_VR_RES_FLAG, "r");
-    if (f) {
-        if (fscanf(f, "%d", &p) != 1)
-            p = 0;
-        fclose(f);
-    }
-    (void)model;
-    const int set = p == 720 || p == 1080 || p == 1116 || p == 1296 || p == 1344 || p == 1368 || p == 1440;
-    if (!set)
-        p = 1116;
-    if (p == 1440)
+    if (model != GP_MODEL_PRO) {
         id[0] = 0;
-    else
-        snprintf(id, cap, "res-%d", p);
+        return 0;
+    }
+    p = vr_pro_scale((int)gp_qssr_number(GP_VR_RES_FLAG, 45));
+    snprintf(id, cap, "pssr-%d", p);
     if (say)
-        out("game patches: VR launch: render resolution %dp%s (%s)\n", p, p == 1440 ? ", the game's own" : "",
-            set ? GP_VR_RES_FLAG : "the VR default; " GP_VR_RES_FLAG " picks another");
-    return 0;
+        out("game patches: VR launch: PSSR %d %% (%dx%d, upscaled to 4K)\n", p,
+            p == 52 ? 1984 : 3840 * p / 100, p == 52 ? 1116 : 2160 * p / 100);
+    return 1;
 }
 
 /* THE VR GRAPHICS PAGE'S PRO SETTINGS (a PS5 Pro, a VR launch with PSSR live; native/m3b3/menu.inc MVR_NUM / MVR_ON):
@@ -566,9 +556,40 @@ int one_patch_game(int pid) {
         out("game check: unsupported memory budget %lld MiB or firmware\n", (long long)dms_mib);
         return -1;
     }
-    const int model = GP_MODEL_BASE;
-    static int loaded_for; /* the players' files: read once for a game process */
+    const int model = vr_model(bytes);
+    static int loaded_for;
+    static int use_qssr;
     if (loaded_for != pid) {
+        app_info_t ai = {0};
+        if (sceKernelGetAppInfo(pid, &ai) != 0)
+            return 0;
+        g_vi_title = vi_title(&ai, sizeof(ai));
+        if (!g_vi_title) {
+            g_vi_skip = "VIVR: unrecognized title. Starting in 2D.";
+            return -1;
+        }
+        const int version = vi_identify(pid, base, rd);
+        if (!version)
+            return 0;
+        out("game detected: %s %s, direct memory %lld MiB\n", g_vi_title,
+            vi_build_name((enum vi_build)version), (long long)dms_mib);
+        if (!vi_has_vr_profile((enum vi_build)version)) {
+            g_vi_skip = version == VI_003
+                ? "VIVR: VI 01.003.001 detected. No matching VR profile yet. Starting in 2D."
+                : "VIVR: unrecognized VI executable. Starting in 2D.";
+            return -1;
+        }
+        struct stat st;
+        const int manual_qssr = model == GP_MODEL_PRO && stat(VR_PRO_QSSR_FLAG, &st) == 0;
+        const int module = stat(VR_MODULE_FILE, &st) == 0 && S_ISREG(st.st_mode);
+        const int route = vr_renderer(model, manual_qssr, module);
+        use_qssr = route == VR_ROUTE_QSSR;
+        if (manual_qssr && !module)
+            out("PS5 Pro: requested QSSR module missing, selecting native PSSR.\n");
+        if (route == VR_ROUTE_2D) {
+            g_vi_skip = "VIVR: QSSR missing. Starting VI in 2D.\nInstall " VR_MODULE_FILE;
+            return -1;
+        }
         up_load();
         gp_list_presets();
         loaded_for = pid;
@@ -576,10 +597,12 @@ int one_patch_game(int pid) {
     int want[GP_COUNT], n = 0, fps = 0, res = 0;
 
     static int said; /* this can run more than once for one launch (0 = not readable yet): say it once */
-    const int vr = gp_vr_launch(pid, base);
+    const int vr = gp_vr_launch(pid, base, model, use_qssr);
+    if (vr < 0)
+        return -1;
     char vr_on[400] = "", vr_off[200] = "", vr_pro_out[120] = "", vr_res[16] = "";
     const int vr_pssr = vr && gp_vr_res(model, vr_res, sizeof(vr_res), !said);
-    const int keep = gp_keep_pssr() || vr_pssr;
+    const int keep = vr ? vr_pssr : model == GP_MODEL_PRO && gp_keep_pssr();
     g_gp_keep_pssr = keep && model != GP_MODEL_BASE; /* the game check's (checks.inc) */
     g_gp_qssr_headroom = vr && vr_qssr_reserve_heap(g_gp_profile, g_gp_scene);
     g_gp_vr = vr;                                    /* the game check's TileHeap and the late pool (checks.inc) */
@@ -595,6 +618,10 @@ int one_patch_game(int pid) {
             return 0; /* the game's code is not readable yet */
     }
     const int pssr_live = pssr == GP_PSSR_LIVE || pssr == GP_PSSR_RESTORE;
+    if (vr_pssr && !pssr_live) {
+        g_vi_skip = "VIVR: PSSR unavailable on this copy. Starting VI in 2D.";
+        return -1;
+    }
     /* the PSSR scale kept at this launch, as a percent (0 = none): a VR launch's VR resolution, else the player's
      * pssr-NN switch on a Pro with PSSR live. The texture LOD bias patch below is wanted only at the low scales */
     int pssr_pct = 0;
@@ -611,7 +638,7 @@ int one_patch_game(int pid) {
     /* PRO MODE (/data/vivr/ps5-fg-patch-pro-mode, experimental): the stub stays the game's, so it answers "a Pro" to all
      * of its callers (quality tier, memory, ...); "pro-mode" takes PSSR alone out (make_xml.py pro_mode), and frame
      * generation still gets the fallback upscaler. A Pro only; /data/vivr/ps5-fg-keep-pssr wins over it. */
-    const int pro = gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
+    const int pro = !vr && gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
     /* the VR graphics page's Pro settings (gp_vr_pro_read): at a VR launch with PSSR live (a PS5 Pro) */
     const unsigned mip = vr && vr_qssr_2x(g_gp_profile, g_gp_scene) &&
                          !strcmp(vr_res, VR_720_X2_ID) && gp_qssr_number(VR_Q_QUALITY, 1) == 1

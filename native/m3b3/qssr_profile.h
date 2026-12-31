@@ -1,8 +1,11 @@
 #pragma once
-/* Persisted base PS5 profile values. The QSSR number names the game rate in the menu. */
+/* Persisted QSSR profile values. The QSSR number names the game rate in the menu. */
 enum { VR_STOCK, VR_60, VR_QSSR_60, VR_QSSR_40, VR_PROFILE_COUNT };
-/* Shared by the loader, menu and graphics reset. Explicit STOCK is 0. */
+/* VR_STOCK is the original Pro scheduler internally. Legacy 0/1 rate files map to QSSR 30. */
 #define VR_PROFILE_DEFAULT VR_QSSR_40
+#define VR_UNAVAILABLE_FILE VIVR_DIR "ps5-fg-vr-unavailable"
+#define VR_MODULE_FILE VIVR_DIR "libScePsmlMfsr2b.prx"
+#define VR_PRO_QSSR_FLAG VIVR_DIR "ps5-fg-vr-pro-qssr"
 #define VR_PROFILE_FLAG VIVR_DIR "ps5-fg-vr-profile"
 #define VR_RENDER_FLAG VIVR_DIR "ps5-fg-vr-qssr-render"
 #define VR_TARGET_FLAG VIVR_DIR "ps5-fg-vr-qssr-target"
@@ -45,20 +48,43 @@ enum { VR_GEN_OFF, VR_GEN_BLEND, VR_GEN_WARP };
 enum { VR_FG_4K, VR_FG_1440, VR_FG_DIRECT };
 #define VR_40_ID "fps-vr40"
 #define VR_40_TV_ID "fps-vr40-tv"
+/* Original VIVR's 13.60 budgets: 12438 MiB on Base, 13654 MiB on Pro.
+ * Home may report zero. Only the game-side reading can authorize work. */
+enum { VR_MODEL_UNKNOWN, VR_MODEL_BASE, VR_MODEL_PRO };
+static inline int vr_model(long long bytes)
+{
+    if (bytes < (8LL << 30) || bytes > (16LL << 30))
+        return VR_MODEL_UNKNOWN;
+    return bytes < (13056LL << 20) ? VR_MODEL_BASE : VR_MODEL_PRO;
+}
 static inline int vr_profile_supported(unsigned fw, long long bytes)
 {
-    return (fw & 0xffff0000u) == 0x13600000u && bytes >= (8LL << 30) && bytes < (13056LL << 20);
+    return (fw & 0xffff0000u) == 0x13600000u && vr_model(bytes) != VR_MODEL_UNKNOWN;
 }
-/* FW 13.60 at Home, 2026-12-31: the resident launcher sees zero
- * direct memory until a title is present. Zero permits waiting only.
- * one_patch_game requires a positive base-model reading before work. */
 static inline int vr_profile_can_arm(unsigned fw, long long bytes)
 {
     return (fw & 0xffff0000u) == 0x13600000u && (bytes == 0 || vr_profile_supported(fw, bytes));
 }
-static inline int vr_profile_select(int eligible, int vr, int requested)
+enum { VR_ROUTE_2D, VR_ROUTE_QSSR, VR_ROUTE_PSSR };
+static inline int vr_renderer(int model, int pro_opt_in, int has_qssr)
 {
-    return eligible && vr && requested > VR_STOCK && requested < VR_PROFILE_COUNT ? requested : VR_STOCK;
+    if (model == VR_MODEL_PRO)
+        return pro_opt_in && has_qssr ? VR_ROUTE_QSSR : VR_ROUTE_PSSR;
+    return model == VR_MODEL_BASE && has_qssr ? VR_ROUTE_QSSR : VR_ROUTE_2D;
+}
+static inline int vr_qssr_rate(int requested)
+{
+    /* Legacy STOCK/60 FPS were 30 fps TAA. Preserve the rate, require QSSR. */
+    return requested == VR_QSSR_40 ? VR_QSSR_40 : VR_QSSR_60;
+}
+static inline int vr_profile_select(int use_qssr, int vr, int requested)
+{
+    return use_qssr && vr ? vr_qssr_rate(requested) : VR_STOCK;
+}
+static inline int vr_pro_scale(int saved)
+{
+    if (saved == 50) return 52;
+    return saved == 35 || saved == 40 || saved == 45 || saved == 52 || saved == 60 ? saved : 45;
 }
 static inline int vr_profile_confirm(int profile, int applied, int dynamic_step)
 {

@@ -8,6 +8,18 @@ Game: GTA VI PPSA38500, app 01.002.001. Addresses are runtime addresses, with th
 `make_xml.py`; the ELF's virtual address is 0x400000 lower. Pointers into the heap (0x10xxxxxxxx) change at every
 launch. Claims marked [INFERENCE] are not proven.
 
+## DEV.6 version checks
+
+PPSA01547 and PPSA38500 share the 01.002.001 table. The loader checks three executable signatures
+from VI.QSSR revision `1ac5d6a` before using it. It also recognizes 01.003.001 and leaves it in 2D.
+That build still needs verified camera, HUD and frame generation addresses. A title ID alone
+cannot establish compatibility.
+
+DEV.6 restores the original Pro options alongside QSSR. The [archive build](../BUILD.md#reproducing-the-01002001-tables)
+compares each patch's ordered addresses, original bytes and replacements with the generated tables from
+VIVR `7c79aeb` and VIVR QSSR `46c779e`. No new sites were added. This check used the archived tables
+without a fresh executable. The combined build still needs console verification.
+
 ## Adding an entry
 
 When a patch goes into `make_xml.py`, add a section here with:

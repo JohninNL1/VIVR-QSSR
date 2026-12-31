@@ -1,7 +1,11 @@
-# Base PS5 VR profiles
+# VIVR renderer selection
 
-For PPSA38500 v01.002.001 on a base PS5 with firmware 13.60. **Use a matching launcher and
-module.** The alpha.1 release only accepts the Longshot package, which VI rejected with
+DEV.6 uses QSSR on base PS5 and Slim, and PSSR on PS5 Pro by default.
+Firmware 13.60 and VI 01.002.001 are required for VR on either supported title ID.
+01.003.001 is recognized only. It remains in 2D. See [settings](SETTINGS.md#automatic-renderer).
+
+**Use a matching launcher and module.** In earlier tests on a Base PS5 with PPSA38500
+v01.002.001, the alpha.1 launcher required the Longshot package, which VI rejected with
 `0x80020063`. Version 0.3.0 uses VI's SDK pair and a separate output scale.
 Do not mix the v0.3.0 module with the alpha.1 launcher.
 
@@ -139,18 +143,16 @@ The standalone Longshot package returned `0x80020063` inside VI in the alpha.1
 test. It can now be used as input to the helper. Do not install it directly.
 
 At launch DEV.5 checks for the file and lets the system load it. Keep only the
-helper's verified output on the console. If loading fails, VIVR uses the game's
-TAA. The headset and VR settings show the error code when available. The worker
+helper's verified output on the console. If loading fails on DEV.6, VIVR leaves headset output off. The TV notification and VR settings show the error code when available. The worker
 log records the stage and reason. A missing file has no loader error code.
-If preparation fails, an older installed module is unaffected. Select **STOCK**
-to stop requesting QSSR.
+If preparation fails, an older installed module is unaffected.
 
 ### DEV.5 offline compatibility results
 
 The local samples below passed all eight export checks and a program-by-program
 round trip. A second extraction with the native tool reproduced each normalized
 ELF. The firmware labels identify the input files only. The VIVR launcher still
-requires a base PS5 on firmware 13.60 and PPSA38500 version 01.002.001.
+requires firmware 13.60 and VI version 01.002.001 for VR.
 
 | Input | VI output | Console evidence |
 | --- | --- | --- |
@@ -164,13 +166,13 @@ is distributed with VIVR. Keep a working VI copy before trying another revision.
 
 ## Switch profiles without reinstalling
 
-Use a **base PS5 on 13.60**. Version 0.3.0 checks firmware before arming and requires a base PS5 memory budget once VI starts.
+DEV.6 selects QSSR on Base/Slim. On Pro, select **Graphics → Upscaler → QSSR** to override PSSR.
 The clean-install default is **QSSR 40→60** with BLEND 60, 720p input and 1440p output. The older 40→120 experiment had a blackout followed by shaking.
 Stop if output becomes unstable. The new options have only been tested offline.
 
-1. Hold the touchpad for 0.6 seconds. In the headset choose **Graphics → VR profile**.
-   On the TV use **Game patches → VR settings → VR graphics → VR profile**.
-2. Select QSSR, open **QSSR settings**, then choose **Game FPS**, **Frame generation**,
+1. Hold the touchpad for 0.6 seconds. In the headset choose **Graphics**.
+   On the TV use **Game patches → VR settings → VR graphics**.
+2. Open **QSSR settings**, then choose **Game FPS**, **Frame generation**,
    **Render resolution** and **QSSR target**. Close the menu to save.
 3. Close the game normally. Once the launcher is armed again, relaunch with PS VR2 connected.
    The same launcher and QSSR module stay installed. Switch back the same way.
@@ -194,7 +196,7 @@ PS VR2 uses the same half-rate configuration as Ghostlight. VIVR schedules 60 su
 second and the headset handles intervening 120 Hz panel refreshes. With generation OFF the same
 pair and pose are resubmitted for unused slots. At 40→40 this means uneven holds on the 60 Hz
 submission grid. Only 40 new pairs are drawn. A half-rate configuration failure stops VR output.
-The TV stays at its own rate. STOCK keeps the original VR scheduler.
+The TV stays at its own rate. Pro PSSR keeps the original VR scheduler.
 
 AUTO gives 720p → 1440p at 40 and 1116p → 1440p at 30. A 1080p target accepts 720p or 900p input.
 A 1440p target also accepts 1116p. UI and eye sizes are separate from these scene dimensions.
@@ -206,10 +208,12 @@ Frame generation OFF bypasses temporal scatter and colour synthesis while retain
 BLEND 60 is the default. WARP 60 is an experimental comparison. See
 [the frame-generation analysis](frame-generation-comparison.md) for what each can and cannot fix.
 
-The launcher contains no copy of the QSSR module. Prepare it on the host before use. A missing or
-incompatible file, loader refusal, insufficient memory or rejected dispatch leaves the selected cadence
-using VI's TAA. An unsupported command layout leaves the original dispatch in place. The profile row shows
-the selection. Check the worker log for actual use. Return to STOCK to stop requesting QSSR.
+The launcher contains no QSSR module. On Base/Slim, a missing module skips
+VIVR before patches or VR startup. The launcher leaves unsupported releases
+in 2D. A failed initialization or terminal renderer error disables VR and
+reports the reason on TV. A late failure cannot undo already applied launch
+patches. During menus and brief scene changes VI retains its own commands
+when the renderer cannot safely replace a single frame.
 
 Leave external FPS and forced TV output off. The 40 fps profile selects VI-Patch timing itself.
 If the PS Patch System already forces 120 Hz TV output, the loader includes the matching lock.
@@ -287,7 +291,7 @@ The same probe reported a 162.56 MiB context at 4K, 87 MiB more than 1440p. With
 DEV.7 control's 260 MiB free after setup, this would leave about 173 MiB if all other costs
 stayed equal. The 160 MiB headset reserve still applies. The 4K path verifies the matching
 launch patch, exact context requirement, free memory and live texture/grid sizes. If these
-checks fail VI keeps TAA. That fallback does not lower the game's allocated scene resolution.
+checks fail VR stays off. That does not lower the game's allocated scene resolution.
 4K quality, performance and stability in VI are unverified.
 
 ## Stereo paths
@@ -326,7 +330,7 @@ for this mode. The cause of the v0.3.0-dev.4 blackout is still unknown.
 ## What runs
 
 MOTION provides motion and depth for the headset. FSR 3.1 frame interpolation is a TV option.
-The base build excludes Pro presets and live PSSR controls. The experimental profiles use six
+Pro presets and live PSSR controls are available on the Pro PSSR path. The experimental profiles use six
 eye slots and size depth history to the render input. The TV receives real frames by default. DEV.4 can reuse black display buffers during stereo instead.
 The default eye scale is 1.0. Remove custom eye scale settings for a matched comparison.
 
@@ -383,7 +387,7 @@ allowing at least 20 seconds after exit. Keep each measurement window to 20 seco
 condition from the same save and position, with identical output settings and no menu or message
 visible for at least six seconds before measuring. Enable `/data/vivr/ps5-fg-vr-timing` for the windows.
 
-1. Establish STOCK, then 60 FPS without the module. Check stationary, slow head pan and driving with
+1. Confirm a missing module leaves the Base game in 2D, then restore it before VR tests. Check stationary, slow head pan and driving with
    HUD visible. Compare dropped pairs, unexpected holds, catch-ups and game overruns.
 2. Repeat in QSSR 30→60. In `/data/vivr/ps5-fg-loader.txt` confirm VR and the 1116p patch.
    In `/data/vivr/ps5-worker.txt` look for `QSSR: ready`, `native TAA resolve replaced` and `GPU completed`
@@ -395,7 +399,7 @@ visible for at least six seconds before measuring. Enable `/data/vivr/ps5-fg-vr-
 4. Hold render and target sizes fixed. Compare OFF, BLEND 60 and WARP 60 at the same game rate.
    Change game rate separately. Check real frame times against 25 ms at 40 fps or 33.33 ms at 30 fps.
    Record dropped pairs and camera motion alongside visible artifacts. The v0.3.0-dev.4 instability is unresolved.
-5. Check missing-module fallback, then restore STOCK and verify ordinary VR and a flat launch.
+5. Check the TV-only failure message and confirm a normal relaunch with a valid module.
 
 If the worker reports a layout mismatch, retain its input formats, target size, packet sequence and grid
 counts. The existing command capture can record an unmodified apply for comparison. Keep it off during

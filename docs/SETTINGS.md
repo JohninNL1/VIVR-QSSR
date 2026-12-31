@@ -1,17 +1,30 @@
-# Base PS5 settings
+# PS5 VR settings
 
-v0.3.0 targets firmware 13.60 and VI 01.002.001. The launcher checks firmware before arming. At Home a zero memory reading allows waiting only.
-The loader requires a confirmed base model before changing the game. Pro presets and PSSR scaling are excluded. [Installation](../README.md) covers controls and logs.
+DEV.6 requires firmware 13.60. It recognizes PPSA01547 and PPSA38500.
+Version 01.002.001 has a VR profile. Version 01.003.001 is recognized and
+left untouched for 2D. [Installation](../README.md) covers controls and logs.
+
+## Automatic renderer
+
+Base and Slim require `/data/vivr/libScePsmlMfsr2b.prx`. The loader skips
+the entire mod when it is missing. A PS5 Pro defaults to PSSR with the
+original scheduler. A saved Base QSSR profile never overrides Pro detection.
+
+| Pro setting | Value |
+| --- | --- |
+| Graphics → Upscaler | PSSR by default. QSSR creates `/data/vivr/ps5-fg-vr-pro-qssr` and requires the module. Remove the flag to reset. If the module is absent the Pro launcher selects PSSR. |
+| Graphics → Render resolution | `/data/vivr/ps5-fg-vr-res` stores 35, 40, 45, 52 or 60 percent. Absent selects 45. A saved 50 maps to 52. Lower PSSR scales can be selected live up to the launch scale. |
+| Preset | PERFORMANCE 35%, BALANCED 45%, QUALITY 52% or EXTREME 60%. Pro settings expose the graphics tier, sun shadows and BVH detail. |
 
 ## QSSR settings
 
-Hold the touchpad for 0.6 seconds. Under **Graphics → VR profile** select QSSR, then open
+Hold the touchpad for 0.6 seconds. Under **Graphics** open
 **QSSR settings**. From the TV use **Game patches → VR settings → VR graphics**.
 An asterisk means a change takes effect on the next launch. Close the menu to save.
 
 | Control | Console file | Values |
 | --- | --- | --- |
-| VR profile and Game FPS | `/data/vivr/ps5-fg-vr-profile` | STOCK (`0`), plain 60 FPS (`1`), QSSR 30 (`2`), QSSR 40 (absent or `3`) |
+| VR profile and Game FPS | `/data/vivr/ps5-fg-vr-profile` | QSSR 30 (`2`), QSSR 40 (absent or `3`). Legacy `0` and `1` select 30 with QSSR. |
 | Frame generation | `/data/vivr/ps5-fg-vr-qssr-gen` | OFF (`0`), BLEND 60 (absent or `1`), experimental WARP 60 (`2`) |
 | Render resolution | `/data/vivr/ps5-fg-vr-qssr-render` | AUTO (absent or `0`), `720`, `900` or `1116` |
 | QSSR target | `/data/vivr/ps5-fg-vr-qssr-target` | `1080`, `1440` (default) or experimental `2160` (development build only) |
@@ -32,8 +45,7 @@ ignores the other picture settings and leaves their saved values intact.
 | Map history | `/data/vivr/ps5-fg-vr-qssr-history` | OFF (0), ON (1, default) |
 
 On a fresh VR install or after **Reset to defaults**, QSSR 40→60 uses BLEND 60, AUTO 720p input,
-1440p target and the 1440P intermediate. Explicit settings survive upgrades. Select STOCK
-to keep the original scheduler. A missing profile file now selects QSSR 40.
+1440p target and the 1440P intermediate. Explicit QSSR settings survive upgrades. A missing profile file now selects QSSR 40.
 
 With generation off, the game and new stereo pairs run at the selected 30 or 40 fps.
 With either interpolation method the target is 60 new pairs per second. The menu displays
@@ -57,11 +69,11 @@ and a VR patch with an entry switched on in the PS Patch System at the same plac
 log (`/data/vivr/ps5-fg-loader.txt`) has a `launch:` line saying VR or flat and why, and lists the VR patches it applied.
 
 Under **VR graphics** you can change draw distance, volumetrics and GPU headroom.
-VR settings includes comfort and game effects. AUTO uses the base PS5 settings.
+VR settings also includes comfort and game effects.
 
 | Row | Patches (ids) | Author |
 |---|---|---|
-| Stock render resolution | AUTO uses 1116p. QSSR has separate settings above. | VI-Patch and VIVR |
+| Render resolution | With default settings QSSR uses 720p at 40 fps and Pro PSSR uses 45%. See the renderer settings above for overrides. | VI-Patch and VIVR |
 | Heat haze | AUTO keeps the game setting. Select OFF to disable. | VIVR |
 | First person | First person toggle, R3 + D-pad right (`fp-toggle`); First person FOV, VR 70 (`fp-fov-vr`) | ZiZc3 |
 | Clear picture | no vignette (`vignette-off`), no dark edges (`darkedges-off`), no depth of field (`dof-off`), no motion blur at all (`noblur-full`), no black wipe and blur when the phone comes out or the first-person camera otherwise cuts (`blink-off`: the game's 400 ms transition effect is never started) | ZiZc3; dark edges OverkillLabs3; blink nayr |
@@ -70,10 +82,10 @@ VR settings includes comfort and game effects. AUTO uses the base PS5 settings.
 | Volumetrics | AUTO uses low volumetric fog, clouds and light shafts. | VI-Patch |
 | GPU headroom | Low shadows, smaller reflection maps and low BVH. | VI-Patch |
 
-Without the headset plugged in, the game launches flat: frame generation and the menu's pages are the TV's, as with VR
-off, and VR leaves the headset libraries alone until the loader sees a PS VR2 on USB (`/data/vivr/ps5-fg-vr-hmd`), so the
-system's "you need PlayStation VR2" screen stays away. Plugging the headset in after the game started still starts VR,
-but the VR patches (and the VR render resolution) only go in at launch. Turn the PS Patch System's resolution entries
+Without a headset at launch, VI stays in 2D. If the mod loaded, TV frame generation and the TV menu
+remain available. The loader records USB presence in `/data/vivr/ps5-fg-vr-hmd`. To enter VR after a
+flat launch, connect the headset and restart VI so the loader can select the right renderer and patches.
+Turn the PS Patch System's resolution entries
 off: they write the same place after us and win. Leave its **120 Hz forced** setting off too (its Settings,
 `apply_120hz_videoout`): it puts the TV at 120 Hz from the game's launch, and until frame generation holds the game
 (about 10 s after the world loads) the game runs 60 frames a second, twice its speed. Frame generation switches the TV
@@ -150,4 +162,4 @@ when frame generation loads.
 | `ps5-fg-patch-skipintro-off` | present = the startup logo movie plays (the Skip intro logos patch stays out). The menu's Game patches page (on the TV): Skip intro logos | skipped | no (next launch) |
 | `ps5-fg-haze-reset-off` | Present disables clearing the heat-haze input after a renderer reset. | zeroing on | yes |
 
-In STOCK mode the headset gets 2 generated frames per real one at 90 Hz whatever the TV's refresh: on a 60 Hz TV the game is still held to 30 fps (the TV shows the game's own frames while VR runs).
+In Pro PSSR mode the headset normally gets 2 generated frames per real one at 90 Hz whatever the TV's refresh: on a 60 Hz TV the game is still held to 30 fps (the TV shows the game's own frames while VR runs).

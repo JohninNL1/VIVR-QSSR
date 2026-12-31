@@ -219,19 +219,20 @@ static bool mv_install_hook(void)
 {
     const uint64_t active = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
     const uint64_t vptr = mv_plausible(active) ? *(volatile uint64_t *)(uintptr_t)active : 0;
+    const bool is_pssr = (vptr == MV_VT_PSSR);
     const bool is_fb = (vptr == MV_VT_FALLBACK);
-    if (!is_fb || active != MV_OBJ_FALLBACK)
+    if ((!is_pssr || active != MV_OBJ_PSSR) && (!is_fb || active != MV_OBJ_FALLBACK))
     {
         flog(VIVR_DIR "ps5-worker.txt", "mvview: active upscaler %#llx has unknown vptr %#llx: refusing to hook\n",
              (unsigned long long)active, (unsigned long long)vptr);
         return false;
     }
-    const uint64_t slot = MV_APPLY_SLOT;
-    const uint64_t expected = MV_APPLY_ORIG;
+    const uint64_t slot = is_pssr ? MV_APPLY_SLOT_PSSR : MV_APPLY_SLOT;
+    const uint64_t expected = is_pssr ? MV_APPLY_ORIG_PSSR : MV_APPLY_ORIG;
     const uint64_t cur = *(volatile uint64_t *)(uintptr_t)slot;
     flog(VIVR_DIR "ps5-worker.txt",
          "mvview: active upscaler %#llx (%s, vptr %#llx), apply slot %#llx -> %#llx (expected %#llx)\n",
-         (unsigned long long)active, "the fallback",
+         (unsigned long long)active, is_pssr ? "PSSR" : "the fallback",
          (unsigned long long)vptr, (unsigned long long)slot, (unsigned long long)cur,
          (unsigned long long)expected);
     if (cur != expected)
@@ -246,7 +247,7 @@ static bool mv_install_hook(void)
     *(volatile uint64_t *)(uintptr_t)slot = (uint64_t)(uintptr_t)&mv_apply_hook;
     const int back = mprotect((void *)(uintptr_t)page, 0x4000, 0x1 /* PROT_READ: RELRO back */);
     flog(VIVR_DIR "ps5-worker.txt", "mvview: %s apply hooked (slot now %#llx; RELRO back rc %d)\n",
-         "fallback", (unsigned long long)*(volatile uint64_t *)(uintptr_t)slot, back);
+         is_pssr ? "PSSR" : "fallback", (unsigned long long)*(volatile uint64_t *)(uintptr_t)slot, back);
     return true;
 }
 

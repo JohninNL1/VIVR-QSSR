@@ -1,5 +1,6 @@
 // Optional arguments are the unmodified PS5_QSSRProbe command captures.
 #include "../qssr_profile.h"
+#include "../../one/vi_build.h"
 #include "../qssr_packets.h"
 #include <cassert>
 #include <cstdio>
@@ -78,14 +79,70 @@ static void check_stream(const std::vector<uint32_t> &data)
     assert(copied == words);
 }
 
+// Use the checked-in identification windows only, without any game binary.
+static int window_reader(int build, uintptr_t va, void *out, size_t count)
+{
+    assert(count == 16);
+    for (const auto &release : vi_releases)
+        for (const auto &w : release.signatures)
+            if (va == 0x400000 + w.rva)
+            {
+                if (build < 0)
+                    return -1;
+                if (build == 0)
+                    memset(out, 0, count);
+                else if (build == release.build || build == 4)
+                    memcpy(out, w.bytes, count);
+                else
+                    memset(out, 0x99, count);
+                return 0;
+            }
+    return -1;
+}
+
 int main(int argc, char **argv)
 {
+    for (const char *id : {"PPSA01547", "PPSA38500"})
+    {
+        char record[64]{};
+        memcpy(record + 17, id, 9);
+        assert(!strcmp(vi_title(record, sizeof(record)), id));
+        assert(!strcmp(vi_title(id, 9), id));
+        for (auto v : {VI_002, VI_003})
+        {
+            assert(vi_identify(v, 0x400000, window_reader) == v);
+            assert(vi_version(vi_build_name(v)) == v);
+            assert(vi_has_vr_profile(v) == (v == VI_002));
+        }
+    }
+    assert(!vi_title("PPSA385000", 10) && !vi_title("PPSA29660", 9));
+    assert(!vi_title("PPSA0154", 8));
+    assert(!vi_version("01.003.002") && !vi_has_vr_profile(VI_UNKNOWN));
+    assert(!vi_identify(0, 0x400000, window_reader));
+    assert(!vi_identify(-1, 0x400000, window_reader));
+    assert(vi_identify(3, 0x400000, window_reader) == -1);
+    assert(vi_identify(4, 0x400000, window_reader) == -1);
+    assert(vr_model(0) == VR_MODEL_UNKNOWN && vr_model(1LL << 40) == VR_MODEL_UNKNOWN);
+    assert(vr_model(12438LL << 20) == VR_MODEL_BASE);
+    assert(vr_model(13056LL << 20) == VR_MODEL_PRO);
+    assert(vr_model(13654LL << 20) == VR_MODEL_PRO);
+    for (int selected : {0, 1})
+    {
+        assert(vr_renderer(VR_MODEL_UNKNOWN, selected, 1) == VR_ROUTE_2D);
+        assert(vr_renderer(VR_MODEL_BASE, selected, 0) == VR_ROUTE_2D);
+        assert(vr_renderer(VR_MODEL_BASE, selected, 1) == VR_ROUTE_QSSR);
+        assert(vr_renderer(VR_MODEL_PRO, selected, 0) == VR_ROUTE_PSSR);
+        assert(vr_renderer(VR_MODEL_PRO, selected, 1) == (selected ? VR_ROUTE_QSSR : VR_ROUTE_PSSR));
+    }
+    assert(vr_pro_scale(0) == 45 && vr_pro_scale(50) == 52 && vr_pro_scale(720) == 45);
+    for (int p : {35, 40, 45, 52, 60})
+        assert(vr_pro_scale(p) == p);
     assert(vr_profile_supported(0x13600007, 12438LL << 20));
-    assert(!vr_profile_supported(0x13600007, 13654LL << 20));
+    assert(vr_profile_supported(0x13600007, 13654LL << 20));
     assert(!vr_profile_supported(0x13600000, 0));
     assert(vr_profile_can_arm(0x13600007, 0));
     assert(vr_profile_can_arm(0x13600007, 12438LL << 20));
-    assert(!vr_profile_can_arm(0x13600007, 13654LL << 20));
+    assert(vr_profile_can_arm(0x13600007, 13654LL << 20));
     assert(!vr_profile_can_arm(0x13600007, -1));
     assert(!vr_profile_can_arm(0x13600007, 1024LL << 20));
     assert(!vr_profile_can_arm(0x13400000, 0));
@@ -93,13 +150,13 @@ int main(int argc, char **argv)
     for (int i = -1; i < 5; ++i)
     {
         assert(!vr_profile_select(0, 1, i) && !vr_profile_select(1, 0, i));
-        assert(vr_profile_select(1, 1, i) == (i >= 1 && i <= 3 ? i : 0));
+        assert(vr_profile_select(1, 1, i) == (i == VR_QSSR_40 ? VR_QSSR_40 : VR_QSSR_60));
     }
     assert(VR_QSSR_60 == 2 && VR_QSSR_40 == 3);
     const int initial = vr_profile_select(1, 1, VR_PROFILE_DEFAULT);
     assert(initial == VR_QSSR_40 && vr_profile_fps(initial) == 40);
     assert(vr_gen_for(initial, VR_GEN_DEFAULT) == VR_GEN_BLEND);
-    assert(vr_profile_select(1, 1, VR_STOCK) == VR_STOCK);
+    assert(vr_profile_select(1, 1, VR_STOCK) == VR_QSSR_60);
     assert(vr_gen_for(initial, VR_GEN_OFF) == VR_GEN_OFF);
     assert(vr_profile_select(1, 0, VR_PROFILE_DEFAULT) == VR_STOCK);
     const auto fresh = vr_scene_for(initial, 0, 1440);

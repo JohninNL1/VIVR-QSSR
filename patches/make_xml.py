@@ -1,6 +1,9 @@
 import sys
 E, OUT = sys.argv[1], sys.argv[2]
-data = open(E, 'rb').read()
+# An archive-only merge may reuse complete, already generated entries.
+# It cannot add or edit a patch. New sites still require the real eboot.
+merge = E == "--combine-verified"
+data = None if merge else open(E, 'rb').read()
 BASE = 0x400000                      # patch address = ELF vaddr + 0x400000 (text file offset = vaddr + 0x4000)
 def orig(addr, n):
     va = addr - BASE
@@ -352,21 +355,44 @@ variants += [
     ("QSSR balanced mip bias", "720p to 1440p VR only. Use scale bias without the extra level. Mutually exclusive with Auto.", "VIVR, inspired by Clippy95", q_mip + [(0x066ecdba, "c5fa5805eae29803", "0f1f840000000000")]),
     ("QSSR automatic mip bias", "720p to 1440p VR only. Use the full automatic texture bias. Mutually exclusive with Balanced.", "VIVR, inspired by Clippy95", q_mip),
 ]
-# Keep the compatibility patch that disables PSSR. Exclude the Pro renderer and presets.
-variants = [entry for entry in variants if entry[3] is pssr_off or not
-            entry[0].startswith(("PSSR ", "PS5 preset with PSSR", "VR Pro:", "Ray-traced sun shadows (PS5 Pro"))]
-ok = True
-for name, note, author, lines in variants:
-    for addr, o, n in lines:
-        got = orig(addr, len(o) // 2).hex()
-        # a backport's eboot (the only plain ELF most people have) already carries the PSSR stub: for that one patch,
-        # the site holding the new bytes counts as a match
-        if lines is pssr_off and got == n:
-            print(f"note: {name} {addr:#x} already holds {n} (a backport eboot)"); continue
-        if got != o or len(o) != len(n): ok = False; print(f"MISMATCH {name} {addr:#x}: eboot {got} expected {o} new {n}")
-print("all original bytes match this eboot" if ok else "NOT WRITING")
-if not ok: sys.exit(1)
-x = ['<?xml version="1.0" encoding="utf-8"?>', '<Patch>', '  <TitleID>', '    <ID>PPSA01547</ID>', '    <ID>PPSA29660</ID>', '    <ID>PPSA38500</ID>', '  </TitleID>']
+def verified_table(blob):
+    import re
+    import subprocess
+    text = subprocess.check_output(["git", "cat-file", "blob", blob], text=True)
+    arrays = {key: bytes(int(v, 16) for v in values.split(", ")).hex()
+              for key, values in re.findall(r"uint8_t (gp_[on]\d+_\d+)\[\] = \{([^}]*)\};", text)}
+    result = {}
+    for label, count, number in re.findall(r'\{"[^"]+", "([^"]+)", (\d+), gp_l(\d+)\}', text):
+        block = text.split("gp_l" + number + "[] = {", 1)[1].split("};", 1)[0]
+        lines = [(int(addr, 16), arrays[before], arrays[after])
+                 for addr, before, after in re.findall(r"\{(0x\w+), \d+, (\w+), (\w+)\}", block)]
+        if len(lines) != int(count) or label in result:
+            raise SystemExit("Cannot read the archived table")
+        result[label] = lines
+    return result
+
+if merge:
+    # VIVR 7c79aeb and VIVR QSSR 46c779e, both for 01.002.001.
+    recorded = verified_table("a95ce9fc50662a25b36d0bf243863b3c9723ced4")
+    for label, lines in verified_table("0a6d3085647927ede7ea8f2c3f50acb0f9cf7ad7").items():
+        if recorded.setdefault(label, lines) != lines:
+            raise SystemExit(f"Archive disagreement: {label}")
+    if len(variants) != len(recorded) or any(recorded.get(label) != lines for label, _, _, lines in variants):
+        raise SystemExit("Entry differs from archived 01.002.001 patches: provide the matching eboot")
+    print("Combined verified tables, no new game sites. No fresh eboot check.")
+else:
+    ok = True
+    for name, note, author, lines in variants:
+        for addr, o, n in lines:
+            got = orig(addr, len(o) // 2).hex()
+            # a backport's eboot (the only plain ELF most people have) already carries the PSSR stub: for that one patch,
+            # the site holding the new bytes counts as a match
+            if lines is pssr_off and got == n:
+                print(f"note: {name} {addr:#x} already holds {n} (a backport eboot)"); continue
+            if got != o or len(o) != len(n): ok = False; print(f"MISMATCH {name} {addr:#x}: eboot {got} expected {o} new {n}")
+    print("all original bytes match this eboot" if ok else "NOT WRITING")
+    if not ok: sys.exit(1)
+x = ['<?xml version="1.0" encoding="utf-8"?>', '<Patch>', '  <TitleID>', '    <ID>PPSA01547</ID>', '    <ID>PPSA38500</ID>', '  </TitleID>']
 for name, note, author, lines in variants:
     x.append(f'  <Metadata Title="the game" Name="{name}" Note="{note}" Author="{author}" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">')
     x.append('    <PatchList>')

@@ -376,17 +376,32 @@ static bool vrp_status(const char *buf)
             : strstr(buf, "not marked") != nullptr ? "This launch: flat, send vr-enable.elf"
                                                   : "This launch: flat, VR is off";
 #if G6_VR
-    if (vr_profile_qssr(g_vr_profile))
+    if (g_vr_session_allowed)
     {
         const int status = __atomic_load_n(&g_vr_q_status, __ATOMIC_ACQUIRE);
-        static char active[64];
-        if (status == VR_Q_ACTIVE)
-            snprintf(active, sizeof(active), "QSSR active  %uP → %uP", g_vr_scene.ih, g_vr_scene.oh);
         const unsigned error = __atomic_load_n(&g_vr_q_error, __ATOMIC_RELAXED);
-        if (status == VR_Q_TAA && error)
-            snprintf(active, sizeof(active), "Game TAA (QSSR error 0x%08x)", error);
-        s = status == VR_Q_ACTIVE || (status == VR_Q_TAA && error) ? active :
-            status == VR_Q_TAA ? "This launch: game TAA (QSSR unavailable)" : "This launch: waiting for QSSR";
+        static char active[64];
+        if (status == VR_Q_DISABLED)
+        {
+            s = "TV only (VR renderer unavailable)";
+            if (error)
+            {
+                snprintf(active, sizeof(active), "TV only (QSSR error 0x%08x)", error);
+                s = active;
+            }
+        }
+        else if (g_vr_pro_pssr)
+        {
+            snprintf(active, sizeof(active), "PS5 Pro - PSSR %d%%", (int)g_vr_pssr_now);
+            s = g_vr_pssr_now ? active : "PS5 Pro - waiting for PSSR";
+        }
+        else if (status == VR_Q_ACTIVE)
+        {
+            snprintf(active, sizeof(active), "QSSR active  %uP → %uP", g_vr_scene.ih, g_vr_scene.oh);
+            s = active;
+        }
+        else
+            s = "This launch: waiting for QSSR";
     }
 #endif
     if (strcmp(s, g_md_vrp_status) == 0)
@@ -606,9 +621,10 @@ static void menu_refresh(void)
     for (int id = 0; id < IT_COUNT; id++)
         s.v[id] = g_ival[id];
     s.hdr = menu_hdr_now();
-    s.pro = false; /* DEV.6 base PS5 */
+    s.pro = g_menu_model == VR_MODEL_PRO;
 #if G6_VR
-    s.no_headset = !vr_hmd_present();
+    s.no_headset = !g_vr_session_allowed || !vr_hmd_present() ||
+                   __atomic_load_n(&g_vr_q_status, __ATOMIC_ACQUIRE) == VR_Q_DISABLED;
     s.vr_pssr_launch = g_vr_pssr_launch;
     s.base_profile = g_vr_profile_supported;
 #endif
@@ -913,33 +929,8 @@ static float mvr_dflt(const mvr_num &r)
         return 1.0f;
     return r.id == IT_VRPPSSR && g_menu_model == 2 ? (float)VR_PSSR_DEFAULT : r.dflt;
 }
-/* the Upscaler row picked (the pad thread, before the pages are rebuilt): the Render resolution row it shows gets its
- * value at once and mvr_write writes the switch. TAA: AUTO, but 1296P on a PS5 Pro (no switch is PSSR there). PSSR: the
- * PSSR value it had before TAA was picked (so TAA and back starts no switch), else this launch's, else the default
- * (VR_PSSR_DEFAULT). The other row goes to OTHER, which mvr_write leaves alone. */
-static void mvr_upscaler_picked(int v)
-{
-    static int s_pssr = -1; /* the PSSR row's value when TAA was picked */
-    const int other = MD_IT[IT_VRPPSSR].nvals;
-    if (v == 1)
-    {
-        const int p = g_vr_pssr_launch ? g_vr_pssr_launch : VR_PSSR_DEFAULT;
-        g_ival[IT_VRPRES] = MD_IT[IT_VRPRES].nvals;
-        g_ival[IT_VRPPSSR] = s_pssr >= 0 && s_pssr < other ? s_pssr
-                             : p == 35                   ? 0
-                             : p == 40                   ? 1
-                             : p == 45                   ? 2
-                             : p == 60                   ? 4
-                                                         : 3;
-    }
-    else
-    {
-        if (g_ival[IT_VRPPSSR] >= 0 && g_ival[IT_VRPPSSR] < other)
-            s_pssr = g_ival[IT_VRPPSSR];
-        g_ival[IT_VRPRES] = g_menu_model == 2 ? 4 : 0; /* 4: 1296P (MVR_NUM), a Pro's TAA default before PSSR 45 % */
-        g_ival[IT_VRPPSSR] = other;
-    }
-}
+/* Pro renderer choice has its own switch, so changing it never
+ * overwrites the saved PSSR scale or any of the QSSR settings. */
 /* the VR graphics page's presets (a PS5 Pro): PSSR (the PSSR row's value), the Pro graphics tier, ray-traced sun
  * shadows, BVH (the RT detail row: 0 LOW, 1 BASE, 2 PRO). QUALITY and EXTREME (the Pro's in all, at 52 / 60 %) are the
  * game's own Pro preset; the others the PS5 preset with BVH LOW (owner 2026-12-06: "i want bvh turned down again",
@@ -967,11 +958,7 @@ static void mvr_gpreset_apply(int k)
 {
     if (k < 0 || k >= MVR_GPRESET_CUSTOM)
         return;
-    if (g_ival[IT_VRPUPS] != 1)
-    {
-        g_ival[IT_VRPUPS] = 1;
-        mvr_upscaler_picked(1);
-    }
+    g_ival[IT_VRPUPS] = 1;
     g_ival[IT_VRPPSSR] = MVR_GPRESETS[k].pssr;
     g_ival[IT_VRPROTIER] = MVR_GPRESETS[k].tier;
     g_ival[IT_VRRTSUN] = MVR_GPRESETS[k].sun;
@@ -1020,12 +1007,13 @@ static void mvr_read(void)
         g_ival[r.id] = mvr_index(n > 0 ? strtof(t, nullptr) : mvr_dflt(r), r.v, r.n);
     }
     g_ival[IT_VRQTARGET] = vr_target_for_input(g_ival[IT_VRQRENDER], g_ival[IT_VRQTARGET]);
-    /* the Upscaler from the switch: PSSR while it holds a PSSR value (a saved 50 is the 52 % rung, as
-     * native/one/patches.inc reads it) */
-    if (g_ival[IT_VRPPSSR] == MD_IT[IT_VRPPSSR].nvals && sw_text(MVR_RES_FLAG, t, sizeof(t)) > 0 &&
-        fabsf(strtof(t, nullptr) - 50.0f) < 0.5f)
-        g_ival[IT_VRPPSSR] = 3;
-    g_ival[IT_VRPUPS] = g_ival[IT_VRPPSSR] < MD_IT[IT_VRPPSSR].nvals ? 1 : 0;
+    g_ival[IT_VRPROFILE] = vr_qssr_rate(g_ival[IT_VRPROFILE]);
+    g_ival[IT_VRPUPS] = g_menu_model == VR_MODEL_PRO && !sw_on(VR_PRO_QSSR_FLAG);
+    if (g_menu_model == VR_MODEL_PRO)
+    {
+        const int pct = vr_pro_scale(sw_text(MVR_RES_FLAG, t, sizeof(t)) > 0 ? atoi(t) : 0);
+        g_ival[IT_VRPPSSR] = pct == 35 ? 0 : pct == 40 ? 1 : pct == 45 ? 2 : pct == 52 ? 3 : 4;
+    }
     for (const auto &r : MVR_ON)
         g_ival[r.id] = sw_on(r.path) ? 1 : 0;
     const int vn = sw_text(VR_FLAG, t, sizeof(t)); /* no file = "auto" */
@@ -1071,8 +1059,15 @@ static void mvr_read(void)
 static void mvr_write(void)
 {
     char s[24];
+    if (g_menu_model == VR_MODEL_PRO && g_ival[IT_VRPUPS] != g_mvr_last[IT_VRPUPS])
+    {
+        g_mvr_last[IT_VRPUPS] = g_ival[IT_VRPUPS];
+        sw_set(VR_PRO_QSSR_FLAG, !g_ival[IT_VRPUPS]);
+    }
     for (const mvr_num &r : MVR_NUM)
     {
+        if (r.id == IT_VRPRES || (r.id == IT_VRPPSSR && g_menu_model != VR_MODEL_PRO))
+            continue;
         const int v = g_ival[r.id];
         if (v == g_mvr_last[r.id])
             continue;
@@ -2405,9 +2400,7 @@ static void menu_input(uint32_t b, uint64_t now)
     {
         g_ival[id] = next;
 #if G6_VR
-        if (id == IT_VRPUPS)
-            mvr_upscaler_picked(next);
-        else if (id == IT_VRQFPS)
+        if (id == IT_VRQFPS)
             g_ival[IT_VRPROFILE] = next ? VR_QSSR_40 : VR_QSSR_60;
         else if (id == IT_VRQRENDER)
             g_ival[IT_VRQTARGET] = vr_target_for_input(next, g_ival[IT_VRQTARGET]);
@@ -3117,7 +3110,7 @@ static void menu_install(void)
 {
     const int64_t dms = sceKernelGetDirectMemorySize();
     g_menu_dms_mib = dms >> 20;
-    g_menu_model = 1; /* base-only launcher and loader */
+    g_menu_model = vr_model(dms);
     menu_read_switches();
     g_menu_facts_hdr = menu_hdr_now(), g_menu_facts_120 = menu_screen_120();
     mpad_lock();

@@ -40,7 +40,7 @@
 int64_t sceKernelGetDirectMemorySize(void);
 #include "../vivr_dirs.inc"
 
-#define TITLE_ID "PPSA38500"
+#include "../vi_titles.h"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define LOG_PATH VIVR_DIR "ps5-fg-auto.txt"
 #define AUTO_LOCK VIVR_DIR "ps5-fg-auto.pid"
@@ -121,7 +121,7 @@ static void raise_rights(void) {
     }
 }
 
-/* the game's eboot process (title PPSA38500), or 0 */
+/* the eboot process of either supported VI title, or 0 */
 static pid_t find_game(void) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
     size_t len = 0;
@@ -142,9 +142,8 @@ static pid_t find_game(void) {
         memset(&ai, 0, sizeof(ai));
         /* as native/one/ps5fg.c: the title ID's offset in the app-info record is not fixed, so search all of it */
         if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL)
-            for (size_t o = 0; o + 9 <= sizeof(ai); o++)
-                if (memcmp((const char *)&ai + o, TITLE_ID, 9) == 0)
-                    found = ki->ki_pid;
+            if (vi_title(&ai, sizeof(ai)))
+                found = ki->ki_pid;
         p += ki->ki_structsize;
     }
     free(buf);
@@ -395,7 +394,7 @@ static void *sensors_thread(void *arg) {
 
 int main(void) {
     if (!vr_profile_can_arm(kernel_get_fw_version(), sceKernelGetDirectMemorySize())) {
-        notify("VIVR QSSR requires a base PS5 on firmware 13.60.");
+        notify("VIVR needs a PS5, Slim or Pro on firmware 13.60.");
         return 1;
     }
     vivr_dirs(); /* VIVR_DIR and the FM radio's marker (vivr_dirs.inc) */

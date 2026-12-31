@@ -108,6 +108,7 @@ static void test_repo_xml(const char *path) {
     CHECK(b != NULL, "cannot read %s", path);
     if (!b)
         return;
+    CHECK(xp_title_ok(b, len, "PPSA01547") == 1, "title PPSA01547");
     CHECK(xp_title_ok(b, len, "PPSA38500") == 1, "title PPSA38500");
     CHECK(xp_title_ok(b, len, "PPSA99999") == 0, "an unlisted title");
     struct xp_entry e;

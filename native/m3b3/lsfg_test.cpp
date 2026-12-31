@@ -2342,12 +2342,20 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
                  "held, %llu requests it had no room for\n",
                  a_allocs, a_peak >> 10, a_live >> 10, a_full);
         }
-        if (vr_profile_qssr(g_vr_profile) && !worker_run(vq::boot, &allocator, 3000))
+        if (g_vr_session_allowed)
         {
-            __atomic_store_n(&g_vr_q_status, VR_Q_TAA, __ATOMIC_RELEASE);
-            flog(WORKER_LOG, "QSSR: startup job unavailable, using game TAA\n");
+            if (g_vr_pro_pssr)
+            {
+                if (g_mv_orig != MV_APPLY_ORIG_PSSR || !g_vr_pssr_launch)
+                    vr_disable_output("Pro PSSR renderer or launch scale unavailable");
+            }
+            else if (g_mv_orig != MV_APPLY_ORIG)
+                vr_disable_output("QSSR renderer unavailable");
+            else if (!worker_run(vq::boot, &allocator, 3000))
+                vr_disable_output("QSSR startup job unavailable");
+            if (__atomic_load_n(&g_vr_q_status, __ATOMIC_ACQUIRE) != VR_Q_DISABLED)
+                vr_start();
         }
-        vr_start(); /* the PSVR2 output (vr.inc), idle until /data/vivr/ps5-fg-vr */
 #endif
         startup_stamp("VR set up (eye buffers, output thread)");
 #ifdef G6_HAS_MENU

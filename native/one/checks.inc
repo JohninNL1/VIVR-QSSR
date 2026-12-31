@@ -43,54 +43,8 @@ static int g_gp_vr = 0;
 static int g_gp_qssr_headroom;
 #define QSSR_HEADROOM_SHRINK (UINT64_C(64) << 20)
 
-/* VIVR's one supported game version (PPSA38500). A fingerprint mismatch alone is not "unsupported": a backport of this
- * same version patches bytes in place and still works (the continue path below). So when the fingerprint differs we read
- * the running game's version and only an actual other version, or none readable, is told it is unsupported. */
-#define SUPPORTED_GAME_VER "01.002.001"
-/* The running game's version, from its param.json "contentVersion" (PS5 apps store the app version there as a string
- * like "01.002.001" - confirmed against ps-pkg-title-renamer's PS5 reader, github.com/bsgonzalezq/ps-pkg-title-renamer).
- * Tried on the running app's and patch's sandbox mounts first (the patch overlays the app at runtime), then the installed
- * patch/app dirs; the first file that holds the field wins. 1 = read into `ver`, else the version is unknown and the
- * caller falls back to the fingerprint result. */
-static int read_content_version(char *ver, size_t cap) {
-    static const char *const paths[] = {
-        "/mnt/sandbox/pfsmnt/" TITLE_ID "-patch0/sce_sys/param.json",
-        "/mnt/sandbox/pfsmnt/" TITLE_ID "-app0/sce_sys/param.json",
-        "/user/patch/" TITLE_ID "/sce_sys/param.json",
-        "/user/app/" TITLE_ID "/sce_sys/param.json",
-    };
-    if (cap < 2)
-        return 0;
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
-        const int fd = open(paths[i], O_RDONLY);
-        if (fd < 0)
-            continue;
-        static char text[16384];
-        const ssize_t n = read(fd, text, sizeof(text) - 1);
-        close(fd);
-        if (n <= 0)
-            continue;
-        text[n] = 0;
-        const char *at = strstr(text, "\"contentVersion\"");
-        if (!at)
-            continue;
-        at = strchr(at, ':');
-        if (!at)
-            continue;
-        at = strchr(at, '"'); /* the opening quote of the value string */
-        if (!at)
-            continue;
-        at++;
-        const char *end = strchr(at, '"');
-        if (!end || (size_t)(end - at) >= cap)
-            continue;
-        memcpy(ver, at, (size_t)(end - at));
-        ver[end - at] = 0;
-        return 1;
-    }
-    return 0;
-}
-
+/* vi_identify already selected the 01.002.001 profile before patching.
+ * Keep the original loader's independent site and allocation checks. */
 int one_verify_game(int pid, uintptr_t base, int native);
 int one_verify_game(int pid, uintptr_t base, int native) {
     static uint8_t buf[0x1000];
@@ -195,31 +149,6 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     else
         out("game check: the build this was made for\n");
 #endif
-    /* Wrong game version (2026-12-06): the fingerprint differs, so read the game's version and tell the player once per
-     * launch if it is not the one VIVR supports. A known backport that reads 01.002.001 is NOT told it is unsupported
-     * (its fingerprint differs but it works). The continue/refuse behaviour is unchanged - this only notifies. */
-    if (!fp_ok) {
-        char ver[32];
-        const int have = read_content_version(ver, sizeof(ver));
-        if (have && strcmp(ver, SUPPORTED_GAME_VER) == 0) {
-            out("game check: the fingerprint differs but the game version reads " SUPPORTED_GAME_VER " (a known backport) "
-                "- supported\n");
-        } else {
-            char msg[256];
-            if (have) {
-                out("game check: the game version is %s, not the supported " SUPPORTED_GAME_VER " - VIVR is unlikely to "
-                    "load\n", ver);
-                snprintf(msg, sizeof(msg), "VIVR: this game version (%s) is not supported.\nVIVR needs " SUPPORTED_GAME_VER
-                         " - update the game, or expect VIVR not to load.", ver);
-            } else {
-                out("game check: the game version could not be read and the fingerprint differs from "
-                    SUPPORTED_GAME_VER " - VIVR is unlikely to load\n");
-                snprintf(msg, sizeof(msg), "VIVR: this game build is not the supported one (" SUPPORTED_GAME_VER ").\n"
-                         "Update the game, or expect VIVR not to load.");
-            }
-            notify(msg);
-        }
-    }
     /* A VR launch on the late recipe (every profile but 13.60's native one, which shrinks below): the TileHeap as the
      * native recipe has it - TILEHEAP_ORIG - TILEHEAP_SHRINK, PSSR_SHRINK_DEFAULT_MIB further with PSSR kept - so the
      * VR thread's eye images and the headset's buffers fit after the game's blocks. Issue #6 (a base PS5 on 10.40,

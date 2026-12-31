@@ -45,7 +45,7 @@ int m2inj_main(void);
 extern int m2inj_wait_launch_s; /* m2inj.c: seconds to wait for the launch, < 0 = no limit */
 int m3b3c_main(void);
 
-#define TITLE_ID "PPSA38500"
+#include "../vi_titles.h"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define VA_REG_DATA 0xe7c6000u            /* m2inj's reg_shared */
 #define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u)      /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
@@ -280,9 +280,8 @@ static pid_t find_game(void) {
         app_info_t ai;
         memset(&ai, 0, sizeof(ai));
         if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL)
-            for (size_t o = 0; o + 9 <= sizeof(ai); o++)
-                if (memcmp((const char *)&ai + o, TITLE_ID, 9) == 0)
-                    found = ki->ki_pid;
+            if (vi_title(&ai, sizeof(ai)))
+                found = ki->ki_pid;
         p += ki->ki_structsize;
     }
     free(buf);
@@ -387,6 +386,9 @@ static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
 
 #include "locks.inc" /* the lock files, with the owner's start time (shared with the auto-launcher) */
 static int one_cave_compute(pid_t pid, uintptr_t base); /* cave.inc: where our code goes (checks.inc asks it) */
+#include "vi_build.h"
+static const char *g_vi_title;
+static const char *g_vi_skip;
 #include "checks.inc"
 #include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
 #include "cave.inc"    /* v0.6: our code's place in the text padding, around other mods already there */
@@ -962,7 +964,7 @@ static void vr_room_backup(void) {
  * only while it reads "1": Hmd2 in a game marked as a PS VR2 title with no headset brings up the system's "you need
  * PlayStation VR2" screen (console 2026-12-04, a launch with the headset unplugged). A game not marked as a PS VR2 app
  * (patches.inc gp_vr_launch) is "0" too: Hmd2 refuses it. Written at the launch and every 2 s while the game runs, so
- * plugging it in mid-game still starts VR */
+ * the VR session can resume after a reconnect */
 #define VR_HMD_FILE VIVR_DIR "ps5-fg-vr-hmd"
 static void vr_hmd_note(void) {
     static int last = -1;
@@ -1039,7 +1041,7 @@ static void report_switches(void) {
 
 int main(void) {
     if (!vr_profile_can_arm(kernel_get_fw_version(), sceKernelGetDirectMemorySize())) {
-        notify("VIVR QSSR requires a base PS5 on firmware 13.60.");
+        notify("VIVR needs a PS5, Slim or Pro on firmware 13.60.");
         return 1;
     }
     (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
@@ -1047,6 +1049,7 @@ int main(void) {
     proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(AV_REQ); /* no request from an earlier session */
+    (void)unlink(VR_UNAVAILABLE_FILE);
 #if !ONE_CONTROL
     (void)unlink(VR_HMD_FILE); /* a session's own: written once its game launches */
 #endif
@@ -1094,9 +1097,10 @@ int main(void) {
     }
     const int m2 = m2inj_main();
     if (m2 == 4) {
-        why("base PS5 memory check refused this launch");
-        out("VIVR requires a base PS5 on 13.60. No game changes made.\nps5-fg: done\n");
-        notify("VIVR requires a base PS5 on 13.60. No game changes made.");
+        const char *reason = g_vi_skip ? g_vi_skip : "Unsupported PS5 or firmware. VIVR requires 13.60.";
+        why(reason);
+        out("VIVR skipped: %s No game changes made.\nps5-fg: done\n", reason);
+        notify(reason);
         return 1;
     }
     if (m2 == 3) { /* m2inj: no profile - the firmware version could not be read (or a FW_REFUSE_UNKNOWN build) */
@@ -1288,7 +1292,26 @@ int main(void) {
      * launch meanwhile */
     if (r == 0 || r == 5) {
         drop_armed_lock();
+        int warned = 0;
         while (lock_proc_start(pid) >= 0) {
+            if (!warned) {
+                FILE *report = fopen(VR_UNAVAILABLE_FILE, "r");
+                if (report) {
+                    int owner;
+                    unsigned code;
+                    char reason[113], text[192];
+                    if (fscanf(report, "%d %u %112[^\n]", &owner, &code, reason) == 3 && owner == pid) {
+                        if (code)
+                            snprintf(text, sizeof(text), "VIVR: TV only. %s (0x%08x)", reason, code);
+                        else
+                            snprintf(text, sizeof(text), "VIVR: TV only. %s", reason);
+                        out("%s\n", text);
+                        notify(text);
+                        warned = 1;
+                    }
+                    fclose(report);
+                }
+            }
             av_gate_service(1);
             vr_hmd_note();
             sleep_ms(250);

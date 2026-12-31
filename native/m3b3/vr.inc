@@ -78,12 +78,28 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_LOG_PREV VIVR_DIR "ps5-vr-prev.txt" /* the launch before's VR_LOG (set aside at the module's start) */
 #define VR_TAN_DEFAULT 1.1f /* 95 degrees wide; not yet compared in real VR mode */
 #define VR_GAME_PATCHES_FILE VIVR_DIR "ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
-enum { VR_Q_PENDING, VR_Q_TAA, VR_Q_ACTIVE };
-static unsigned g_vr_q_error; // published before VR_Q_TAA, zero when no API error is available
+enum { VR_Q_PENDING, VR_Q_DISABLED, VR_Q_ACTIVE };
+static unsigned g_vr_q_error; // published before VR_Q_DISABLED, zero when no API error is available
 static int g_vr_q_status = VR_Q_PENDING; /* Only a retired slot with a finite sample counts as active. */
 // Only use the reconstruction-specific eye filter after GPU confirmation.
 static int g_vr_q_eye = -1;
+// No extra system-service import in the game module. The loader relays
+// one PID-bound reason to the TV even when the headset never starts.
+static void vr_disable_output(const char *reason)
+{
+    if (__atomic_exchange_n(&g_vr_q_status, VR_Q_DISABLED, __ATOMIC_ACQ_REL) == VR_Q_DISABLED)
+        return;
+    const unsigned error = __atomic_load_n(&g_vr_q_error, __ATOMIC_RELAXED);
+    flog(VIVR_DIR "ps5-worker.txt", "VR disabled, TV only: %s (code %#x)\n", reason, error);
+    if (FILE *f = fopen(VR_UNAVAILABLE_FILE, "w"))
+    {
+        fprintf(f, "%d %u %.112s\n", getpid(), error, reason);
+        fclose(f);
+    }
+}
 static bool g_vr_profile_supported;
+static bool g_vr_session_allowed; // flat launches never turn into TAA VR on hot-plug
+static bool g_vr_pro_pssr;
 static bool g_vr_4k_patch; // only set from this process's applied patch list
 static void vr_profile_init()
 {
@@ -96,8 +112,18 @@ static void vr_profile_init()
     if (!line || sscanf(line, " profile %d %u %d %u %u %u", &pid, &fw, &mode, &render, &target, &gen) != 6 ||
         pid != getpid())
         return;
-    g_vr_profile_supported = vr_profile_supported(fw, sceKernelGetDirectMemorySize());
-    g_vr_profile = vr_profile_select(g_vr_profile_supported, strncmp(launch, "vr\n", 3) == 0, mode);
+    const int64_t bytes = sceKernelGetDirectMemorySize();
+    if (!vr_profile_supported(fw, bytes))
+        return;
+    const int model = vr_model(bytes);
+    g_vr_profile_supported = model == VR_MODEL_BASE;
+    if (strncmp(launch, "vr\n", 3) != 0)
+        return;
+    g_vr_pro_pssr = model == VR_MODEL_PRO && mode == VR_STOCK;
+    if (!g_vr_pro_pssr && !vr_profile_qssr(mode))
+        return;
+    g_vr_session_allowed = true;
+    g_vr_profile = mode;
     g_vr_scene = vr_scene_for(g_vr_profile, render, target);
     g_vr_gen = vr_gen_for(g_vr_profile, gen);
     const bool uhd = vr_qssr_4k(g_vr_scene);
@@ -1442,20 +1468,42 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
          * base PS5 too (it changes nothing there), and there the layer is other memory (PR #138: 0xfbdd080000) - so the
          * console too, by the game's direct memory (12438 MiB base, 13654 MiB Pro; the line native/one/patches.inc and
          * menu.inc draw) */
-        char gp[1024] = {};
+        char gp[2048] = {};
         if (FILE *const pf = fopen(VR_GAME_PATCHES_FILE, "r"))
         {
             gp[fread(gp, 1, sizeof(gp) - 1, pf)] = 0;
             fclose(pf);
         }
-        g_vr_ui_known = from_file;
+        const int64_t dms = sceKernelGetDirectMemorySize();
+        int owner = -1;
+        const bool pro = g_vr_pro_pssr && vr_model(dms) == VR_MODEL_PRO &&
+                         sscanf(gp, "# pid %d", &owner) == 1 && owner == getpid();
+        g_vr_pssr_launch = 0;
+        static const int RUNGS[] = {35, 40, 45, 52, 60};
+        for (int pct : RUNGS)
+        {
+            char id[16];
+            snprintf(id, sizeof(id), "\npssr-%d\n", pct);
+            if (pro && strstr(gp, id) != nullptr)
+                g_vr_pssr_launch = pct;
+        }
+        g_vr_pssr_now = g_vr_pssr_launch;
+        const uint32_t *const pssr_w = vr_ui_pssr_words(g_vr_pssr_launch);
+        if (!from_file && pssr_w)
+            memcpy(g_vr_ui_words, pssr_w, sizeof(g_vr_ui_words));
+        g_vr_ui_known = from_file || pssr_w || (pro && strstr(gp, "\npssr-off\n") != nullptr);
         g_vr_fp_patch = strstr(gp, "\nfp-toggle\n") != nullptr;
         g_vr_haze_live = strstr(gp, "\nhaze-live\n") != nullptr;
         g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
         if (g_vr_ui_view)
             ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
+        char src[40];
+        snprintf(src, sizeof(src), "built in: a Pro, PSSR %d %%", g_vr_pssr_launch);
         flog(VR_LOG, "hud: the UI layer's view (%#llx, %s) -> %s\n", (unsigned long long)vr_ui_base(),
-             from_file ? "from " VR_UIDESC_FILE : "base PS5 discovery",
+             from_file       ? "from " VR_UIDESC_FILE
+             : pssr_w        ? src
+             : g_vr_ui_known ? "built in: a Pro, pssr-off is in"
+                             : "built in, not this setup's",
              g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
     }
     VkDescriptorPool pool = VK_NULL_HANDLE;
@@ -5580,17 +5628,127 @@ static bool vr_hmd_present(void)
     return !(sw_text(VIVR_DIR "ps5-fg-vr-hmd", h, sizeof(h)) > 0 && h[0] == '0');
 }
 
-/* Base PS5. Preserve the independent heat-haze toggle. */
+/* LIVE PSSR SCALE (the VR resolution row between PSSR values, a PS5 Pro). The built-in pssr-NN (patches/make_xml.py
+ * pssr_scale) sends PSSR's render-size function through a stub that takes the scale from the float at
+ * VR_VA_PSSR_APPLIED (0: the launch's), and copies VR_VA_PSSR_WANT into it only while the game runs its device reset
+ * (VR_IN_RESET), where it re-makes its render targets from the new size: queries before it keep the targets' size
+ * (upstream's upscale_live.inc rule). Here: /data/vivr/ps5-fg-vr-res changed to a PSSR value at most the launch's (the
+ * boot-time targets are the launch's size) writes WANT and sets the game's reset request byte, as its own setter
+ * 0x852f9a0 does, only with the renderer up, no reset pending or running and PSSR the active upscaler (kind 5);
+ * again every 3 s while APPLIED differs, 8 times at most. The UI layer moves with the scale (upstream #183): HUD in
+ * view is off from the request until the new scale runs, then on with that scale's layer (VR_UI_PSSR). */
+#define VR_VA_PSSR_WANT 0xe7c5fb0u
+#define VR_VA_PSSR_APPLIED 0xe7c5fb4u
+static_assert(VR_VA_PSSR_WANT >= 0xe7c55d8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA_FOV_AIM,
+              "the free .bss after mv_pub, below the FOV wrapper's floats");
+/* make_xml.py heat_haze_live: its stub answers "no heat-haze layer" while this byte is 1 (0 as the game starts;
+ * vr_haze_poll) */
 #define VR_VA_HAZE_OFF 0xe7c5facu
-static_assert(VR_VA_HAZE_OFF >= 0xe7c55d8u && VR_VA_HAZE_OFF + 4u <= VR_VA_FOV_AIM, "haze flag outside spare area");
+static_assert(VR_VA_HAZE_OFF >= 0xe7c55d8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR_WANT, "the free .bss below WANT");
+#define VR_RESET_PENDING (GAME_BASE + 0xe3bdd40ull) /* byte: the game's device-reset request */
+#define VR_IN_RESET (GAME_BASE + 0xe3bdd41ull)      /* byte: 1 while 0x852fa50 runs a reset */
+#define VR_RENDERER_UP (GAME_BASE + 0xe38418cull)   /* byte: the game asks for a reset only when this is 1 */
+#define VR_UPSCALER_KIND (GAME_BASE + 0xb3d2158ull) /* the active upscaler's kind: 5 PSSR, 6 the fallback */
+/* a Pro's VR render resolution with no /data/vivr/ps5-fg-vr-res: PSSR 45 % (native/one/patches.inc GP_VR_PSSR_DEFAULT;
+ * the menu's PSSR row, menu.inc mvr_dflt) */
+#define VR_PSSR_DEFAULT 45
+static void vr_pssr_live_poll(void)
+{
+    static int s_want = 0, s_refused = 0, s_tries = 0, s_ui = 0, s_ui_said = 0;
+    static uint64_t s_next = 0;
+    if (!g_vr_pro_pssr || !g_vr_pssr_launch)
+        return;
+    if (!s_want)
+        s_want = g_vr_pssr_launch; /* the row starts at the launch's value: nothing to switch */
+    /* no switch: a Pro's default (a PSSR launch is a Pro's), so the menu's pick back to it, which removes the switch,
+     * switches back live */
+    int p = (int)(vr_read_number(VIVR_DIR "ps5-fg-vr-res", (float)VR_PSSR_DEFAULT, 0.0f, 2000.0f) + 0.5f);
+    if (p == 50)
+        p = 52; /* a flag the former 50 % rung saved (native/one/patches.inc gp_vr_res) */
+    if (vr_pssr_rung(p) && p != s_want)
+    {
+        if (p > g_vr_pssr_launch)
+        {
+            if (p != s_refused)
+                flog(VR_LOG, "pssr live: %d %% is above this launch's %d %% (its targets are that size): at the next "
+                             "launch\n", p, g_vr_pssr_launch);
+            s_refused = p;
+            return;
+        }
+        s_want = p;
+        s_tries = 0;
+        s_next = 0;
+        *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PSSR_WANT) = vr_pssr_scale(p);
+        if (g_vr_ui_known)
+            flog(VR_LOG, "pssr live: HUD in view off until the switch is done (the UI layer moves with the scale)\n");
+        g_vr_ui_known = false;
+        uiauto_rescan(); /* the UI layer moves with the scale: re-find it for base PS5 / non-rung scales (no VR_UI_PSSR entry) */
+        s_ui = s_ui_said = 0;
+        g_vr_pssr_switched = true; /* AUTO turns the heat haze off from here on (vr_haze_poll) */
+        flog(VR_LOG, "pssr live: %d %% wanted (%dx%d; launched at %d %%)\n", p, (int)(3840.0f * vr_pssr_scale(p) + 0.5f),
+             (int)(2160.0f * vr_pssr_scale(p) + 0.5f), g_vr_pssr_launch);
+    }
+    if (!s_want)
+        return;
+    const float applied = *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PSSR_APPLIED);
+    const float now_scale = applied != 0.0f ? applied : vr_pssr_scale(g_vr_pssr_launch);
+    if (fabsf(now_scale - vr_pssr_scale(s_want)) < 0.001f)
+    {
+        g_vr_pssr_now = s_want;
+        if (s_tries)
+        {
+            /* the reset that carried this switch has landed: bump the heat-haze reset count so the render thread
+             * re-zeroes the haze input even if the game reused the same object / descriptor (haze_reset.inc) */
+            __atomic_add_fetch(&g_hz_reset_req, 1u, __ATOMIC_RELEASE);
+            flog(VR_LOG, "pssr live: %d %% running (after %d reset request%s)\n", s_want, s_tries, s_tries > 1 ? "s" : "");
+        }
+        s_tries = 0;
+        /* HUD in view again: this scale's UI layer, once all of it is mapped (asked each poll, said once) */
+        if (!g_vr_ui_known && s_ui != s_want)
+        {
+            char from[32];
+            snprintf(from, sizeof(from), "the PSSR %d %% table", s_want);
+            const uint32_t *const w = vr_ui_pssr_words(s_want);
+            if (w && vr_ui_offer(w, from, s_ui_said != s_want))
+                s_ui = s_want;
+            s_ui_said = s_want;
+        }
+        return;
+    }
+    const uint64_t now = tsc();
+    if (s_tries >= 8 || now < s_next)
+        return;
+    const uint8_t up = *(volatile uint8_t *)(uintptr_t)VR_RENDERER_UP;
+    const uint8_t pend = *(volatile uint8_t *)(uintptr_t)VR_RESET_PENDING;
+    const uint8_t inr = *(volatile uint8_t *)(uintptr_t)VR_IN_RESET;
+    const uint32_t kind = *(volatile uint32_t *)(uintptr_t)VR_UPSCALER_KIND;
+    if (up != 1 || pend || inr || kind != 5u)
+    {
+        s_next = now + NS_TO_TSC(500000000ull);
+        return;
+    }
+    *(volatile uint8_t *)(uintptr_t)VR_RESET_PENDING = 1; /* what the game's 0x852f9a0 does */
+    s_tries++;
+    s_next = now + NS_TO_TSC(3000000000ull);
+    flog(VR_LOG, "pssr live: the game's reset requested for %d %% (try %d of 8; running %.0f %%)\n", s_want, s_tries,
+         (double)(now_scale * 100.0f));
+    if (s_tries == 8)
+        flog(VR_LOG, "pssr live: %d %% did not take after 8 resets - giving up until the row changes\n", s_want);
+}
+
+/* THE HEAT HAZE (make_xml.py heat_haze_live's byte): the VR patches page's Heat haze row, read each poll. OFF (1) and
+ * ON (2): at once, whatever the switches. AUTO (no file): on. c97 turned it off after this launch's first live PSSR
+ * switch (a switch could leave the haze drawn over everything beyond ~30 m until a restart, and turning it off and on
+ * again did not clear that; console 2026-12-04). Since v0.2.2 the heat-haze reset fix (haze_reset.inc; #194) zeroes the
+ * haze input after every reset, which clears that shimmer, so AUTO now keeps the haze ON - unless that fix is switched
+ * off (ps5-fg-haze-reset-off -> g_hz_off), when AUTO falls back to c97's off-after-the-first-switch. */
 #define VR_HAZE_FLAG VIVR_DIR "ps5-fg-vr-haze"
-#define VR_PSSR_DEFAULT 45 /* legacy menu index only, unreachable on this build */
 static void vr_haze_poll(void)
 {
     if (!g_vr_haze_live)
         return;
     const int mode = (int)(vr_read_number(VR_HAZE_FLAG, 0.0f, 0.0f, 2.0f) + 0.5f);
-    const uint8_t off = mode == 1;
+    const uint8_t off = mode == 1 || (mode == 0 && g_vr_pssr_switched && g_hz_off);
     volatile uint8_t *const b = (volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_HAZE_OFF);
     if (*b == off)
         return;
@@ -5598,6 +5756,8 @@ static void vr_haze_poll(void)
     flog(VR_LOG, "heat haze %s (%s)\n", off ? "off" : "on",
          mode == 1   ? "menu: OFF"
          : mode == 2 ? "menu: ON"
+         : off       ? "AUTO: off after a live PSSR switch (the heat-haze reset fix is off), which can leave it over "
+                       "everything far away"
                      : "AUTO: on (the heat-haze reset fix zeroes the haze input after each reset)");
 }
 
@@ -5772,6 +5932,7 @@ static bool vr_poll_flag(void)
         flog(VR_LOG, "stereo: TV picture %s\n", tv_off ? "off" : "on");
     }
     g_vr_ui_show = sw_on(VR_UI_DEPTH_SHOW_FLAG);
+    vr_pssr_live_poll();
     vr_haze_poll();
     vr_ui_poll(g_vr_hud);
     vr_ui_search_poll(); /* the UI layer search: install / re-find the HUD-in-view descriptor (dcbprobe.inc uiauto_*) */
@@ -5948,19 +6109,6 @@ static void vr_hdr_hint(void)
     const uint64_t t = tsc();
     if (!s_since)
         s_since = t;
-    static bool said_fallback = false;
-    if (!said_fallback && vr_profile_qssr(g_vr_profile) && !g_vr_say_from_file &&
-        __atomic_load_n(&g_vr_q_status, __ATOMIC_ACQUIRE) == VR_Q_TAA &&
-        t - s_since >= NS_TO_TSC(3000000000ull))
-    {
-        said_fallback = true;
-        const unsigned error = __atomic_load_n(&g_vr_q_error, __ATOMIC_RELAXED);
-        char message[96];
-        if (error)
-            snprintf(message, sizeof(message), "QSSR error 0x%08x. Using game TAA.|See the VIVR worker log.", error);
-        vr_say_show(error ? message : "QSSR unavailable. Using game TAA.|See the VIVR worker log.", 5000000000ull);
-        return;
-    }
     if (sw_on(VIVR_DIR "ps5-fg-hdr") || sw_on(VIVR_DIR "ps5-fg-sdr"))
         return;
     if (!g_fg_hdr)
@@ -6034,7 +6182,8 @@ static void *vr_thread(void *arg)
                 flog(VR_LOG, "VR: waiting for the PS VR2 (none on USB): frame generation on the TV meanwhile, the headset "
                              "libraries stay unloaded\n");
             s_waiting = flag && !hmd;
-            want = flag && hmd;
+            want = flag && hmd && g_vr_session_allowed &&
+                   __atomic_load_n(&g_vr_q_status, __ATOMIC_ACQUIRE) != VR_Q_DISABLED;
             g_fg_vr_wants = want;
             vr_head_arm(want);
             vr_say_poll();

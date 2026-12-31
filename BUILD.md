@@ -117,19 +117,33 @@ point at a driver you built yourself.
 at launch and only after the fingerprint check, the changes 13.60 needs (`native/one/checks.inc`); nothing has to be
 patched on disk:
 
-- **PSSR off:** the PSSR availability stub returns 0 *and* the game's cached answer (`FP_PSSR_FLAG_VA`) is cleared.
-  On 13.60 the game has already asked by the time any patch lands, so a patch-system XML alone leaves it on PSSR
-  (upscaler mode 5) and the fallback upscaler the frame generation hooks is never called.
-- **TileHeap shrink:** all 10 size immediates drop to 4700 MiB (`TILEHEAP_ORIG` - `TILEHEAP_SHRINK`, from 6236; the
-  most seen in use was 4.2 GiB; an already smaller value, such as the "GPU memory -1 GiB" patch's, is shrunk the same
-  way). The game first-fits ~13.4 of its 13.65 GiB of direct memory, so this is where the frame generation's 4
+- **Renderer selection.** The default Pro VR path keeps the game's PSSR availability check and cached
+  answer intact. The QSSR path normally clears both because VI queries PSSR before launch patches run.
+  Base/Slim skips VIVR entirely when the QSSR module is missing.
+- **TileHeap budget.** The starting target is 4700 MiB (`TILEHEAP_ORIG` minus `TILEHEAP_SHRINK`).
+  Keeping PSSR reserves another 640 MiB by default, leaving 4060 MiB for TileHeap. QSSR has a separate
+  headroom setting. The game first-fits ~13.4 of its 13.65 GiB of direct memory on Pro, so this is where the frame generation's 4
   display buffers, module region and ~1.25 GiB pool (stacked at the top, `native/m2r/reghook.c`) come from. The game
   allocates more after boot: leaving it 130 MiB or less stalls it at a black screen, hence `TOP_MARGIN` 256 MiB.
 - **Second registration:** the game registers its display buffers twice (three times with HDR output); the hook
   appends ours to every registration of the same handle/set/start.
 - **No hook2:** with the early placement the second-allocator hook is not armed (`got2` = 0).
 
-Leave ps-patch-system's 40 FPS patch on and its code-cave patches off (they share the cave the payload uses).
+For VR, leave external frame rate, resolution and code-cave patches off. QSSR manages its own
+40 fps timing. An external frame rate patch can prevent a QSSR launch.
+
+## Reproducing the 01.002.001 tables
+
+The generated files are included. A normal build needs no game executable. To regenerate the
+exact union of the previously verified VIVR and QSSR tables from a checkout with both Git blobs, run
+
+```sh
+python3 patches/make_xml.py --combine-verified patches/PPSA38500.xml native/one/game_patches.h
+```
+
+This checks the archived entries only. Supply the matching decrypted 01.002.001 executable as the
+first argument in place of `--combine-verified` for any new or changed patch. See
+[game patches](docs/game-patches.md#dev6-version-checks).
 
 ## Rebuilding the driver
 
