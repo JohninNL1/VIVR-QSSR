@@ -211,6 +211,9 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
 
   | Since | Change (upstream) | Old behaviour back | Live | Evidence / log |
   |---|---|---|---|---|
+  | v0.3.1-dev.12 (vivr PR #13) | the generator's buffers sized for the render at bring-up (upstream #250, `mvfg.inc` `fg_spv_sized`); by size ~158 MiB less at 720p, ~129 at 900p, ~84 at 1116p, ~153 at PSSR 45 %; QSSR's input copy and the DIRECT stereo path use the same size | `ps5-fg-fullring` | next launch | worker `mvfg: render size at bring-up WxH -> the ring WxH` |
+  | v0.3.1-dev.12 (vivr PR #13) | VMA blocks of 64 MiB at a VR launch on a PS5 Pro (`lsfg_test.cpp`) | none (code) | - | worker `vma: block size ...` |
+  | v0.3.1-dev.12 (vivr PR #13) | shader compiles past the 32 MiB arena go to extra 16 MiB arenas of our own memory, not the game's heap (`heap.cpp`) | none (code) | - | worker `heap: arena ...` (`0 to the game's heap`) |
   | v0.3.1-dev.11 (vivr PR #14) | the eye pass's first phase only over a box round the fovea; foveation kept while the menu, a banner or the gaze ring shows (`vrstereo.comp` "THE FOVEA BOX", `block_full`, `vrfovbox.h`) | `ps5-fg-vr-fovea-box-off`, `ps5-fg-vr-overlay-fovea-off` | yes | `docs/vr-tests.md` 2026-12-10; VR log `fovea box:`, `fovea:` |
   | v0.3.1-dev.11 (vivr PR #8) | `shadows-1280` (and the sun map of `rt-sun-pro` / `rt-sun-off`) changes the shadow map itself, not only the filter | none (code); `ps5-fg-patch-shadows-1280-off` leaves the map at the game's size | next launch | `docs/game-patches.md` GPU headroom; loader `game patches:` |
   | c117 | GPU frame copy-in (`a788fb3`, `copyin.inc`) | `ps5-fg-gpucopy-off` | yes | `docs/vr-tests.md` 2026-12-07; worker `live: frame copy-in on the ...` |

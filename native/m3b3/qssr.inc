@@ -176,7 +176,7 @@ static bool makePipeline(VkDevice dev, VkBuffer storage)
     w.buffer(g_fg_tags, FG_TAG_BYTES);
     // The QSSR input and the MOTION snapshot run in that order on
     // VI's graphics stream. The scatter key buffer is dead between them.
-    w.buffer(g_fg_keys, size_t(FG_RW) * FG_RH * 8u);
+    w.buffer(g_fg_keys, g_fg_keys_bytes);
     if (quality.history)
         w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_fg_stab[0]);
     w.commit(dev);
@@ -297,7 +297,7 @@ static const char *start(VmaAllocator allocator)
     oh = g_vr_scene.oh;
     if (oh == 2160 && (!vr_qssr_4k(g_vr_scene) || !g_vr_4k_patch))
         return "4K scene patch not verified for this launch";
-    if (!iw || iw > FG_RW || !ih || ih > FG_RH)
+    if (!iw || iw > g_fg_cap_w || !ih || ih > g_fg_cap_h) // the early copy lives in the ring's key buffer
         return "motion scratch extent";
     pixels = iw * ih;
     if (g_vr_scene_verified && vr_qssr_picture(g_vr_profile, g_vr_scene) &&

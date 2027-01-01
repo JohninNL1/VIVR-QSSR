@@ -1318,13 +1318,20 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         smi.codeSize = (direct ? g_vrstereo_direct_spv_words :
                         compact ? g_vrstereo_compact_spv_words : g_vrstereo_spv_words) * 4u;
         smi.pCode = direct ? g_vrstereo_direct_spv : compact ? g_vrstereo_compact_spv : g_vrstereo_spv;
+        uint32_t *sized = nullptr; // DIRECT reads the generator's ring: its size in the module (mvfg.inc fg_spv_sized)
+        if (direct)
+            smi.pCode = fg_spv_sized(g_vrstereo_direct_spv, g_vrstereo_direct_spv_words, g_fg_cap_w, g_fg_cap_h, &sized);
         VkShaderModule module = VK_NULL_HANDLE;
         /* Use our own arena for compiler allocations. Two versions of the periphery
          * shader exhausted the game heap at VR start (console 2026-12-09). */
         if (vkCreateDescriptorSetLayout(device, &lci, nullptr, &g_vr_st_dsl) != VK_SUCCESS ||
             vkCreatePipelineLayout(device, &pci, nullptr, &g_vr_st_layout) != VK_SUCCESS ||
-            vkCreateShaderModule(device, &smi, nullptr, &module) != VK_SUCCESS)
+            !smi.pCode || vkCreateShaderModule(device, &smi, nullptr, &module) != VK_SUCCESS)
+        {
+            free(sized);
             return false;
+        }
+        free(sized);
         VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -1459,7 +1466,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         uint32_t *const hands = (uint32_t *)((uint8_t *)mapped + hands_off);
         memset(hands, 0, VR_HANDS_WORDS * 4u); /* every slot: nothing drawn */
         ps5vk_flush_cpu_cache(hands, VR_HANDS_WORDS * 4u);
-        g_vr_dmap = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32_SFLOAT);
+        g_vr_dmap = fg_image(device, allocator, g_fg_cap_w, g_fg_cap_h, VK_FORMAT_R32_SFLOAT); /* the ring's size (mvfg.inc) */
         ok = g_vr_dmap != VK_NULL_HANDLE;
     }
     /* Hmd2's lookup tables for lens-matched eye images (vr_warp_fill), filled when the output starts */
@@ -1570,8 +1577,8 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         if (direct)
         {
             w.image(CS, prev ? prev : src, g_fg_sampler);
-            w.buffer(g_fg_keys, (size_t)FG_RW * FG_RH * 8u);
-            w.buffer(g_fg_snap, (size_t)FG_RW * FG_RH * 24u);
+            w.buffer(g_fg_keys, g_fg_keys_bytes); // the ring's
+            w.buffer(g_fg_snap, g_fg_snap_bytes);
         }
         w.commit(device);
         return s;
@@ -3642,11 +3649,12 @@ static bool vr_record_begin(uint64_t seq)
     vr_stereo_push pc = {};
     pc.seq = (uint32_t)seq;
     /* the depth's active size: the generator's live render size for this frame (the motion descriptor's; a 720p or
-     * 1080p game fills only the top left of the FG_RW x FG_RH buffers - console 2026-12-08: at 720p most of the
-     * picture showed flat and the stereo sat in a box at the top left) */
+     * 1080p game fills only the top left of the ring's buffers - console 2026-12-08: at 720p most of the
+     * picture showed flat and the stereo sat in a box at the top left); otherwise the ring's size (mvfg.inc
+     * g_fg_cap_w x g_fg_cap_h: the depth images and dmap are that size) */
     const bool live = g_fg_round.seq == seq;
-    pc.rw = live ? g_fg_round.rw : FG_RW;
-    pc.rh = live ? g_fg_round.rh : FG_RH;
+    pc.rw = live ? g_fg_round.rw : g_fg_cap_w;
+    pc.rh = live ? g_fg_round.rh : g_fg_cap_h;
     pc.sx = (float)FG_OW / (float)pc.rw;
     pc.sy = (float)FG_OH / (float)pc.rh;
     pc.near_z = g_fg_block_near;

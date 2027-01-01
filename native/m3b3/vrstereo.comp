@@ -101,6 +101,10 @@ layout(set = 0, binding = 0) uniform sampler2D src;                 // the frame
 layout(set = 0, binding = 1, rgba16f) uniform readonly image2D dep; // .z = reversed-Z depth, .w = valid
 layout(std430, set = 0, binding = 2) writeonly buffer Eye { uint w[]; } eye;
 #ifdef VR_DIRECT
+// The generator's ring (its snapshots and keys, read below): its stride and rows, as mvfg_classic.comp's MAX_RW / MAX_RH.
+// mvfg.inc fg_spv_sized writes the size it was allocated with over these defaults.
+layout(constant_id = 0) const uint RING_W = 2560u;
+layout(constant_id = 1) const uint RING_H = 1440u;
 // Same 64 bytes as mvfg_classic pass 7. The previous and current frame
 // views are fixed by the ring index at recording, never by display time.
 layout(std430, set = 0, binding = 3) readonly buffer Tags {
@@ -416,15 +420,15 @@ vec2 head_map(vec4 rot, vec2 q, vec2 size)
     return (d.xy / (-d.z) / tags.tan_ * vec2(1.0, -1.0) + 1.0) * 0.5 * size;
 }
 float distance_m(float d) { return d > 0.0 ? pc.near_z / d : 1e5; }
-uint motion_index(ivec2 p) { return uint(p.y) * 2560u + uint(p.x); }
+uint motion_index(ivec2 p) { return uint(p.y) * RING_W + uint(p.x); }
 
 // At the eye's selected surface, resolve time and disparity together.
 // One temporal sample per visible eye pixel or foveated 2x2 block.
-// The 2560x1440 strides belong to the maximum-size motion buffers.
+// The strides are the motion ring's, sized once at bring-up (RING_W).
 vec4 direct_color(vec2 q, bool hud_box, bool map_up)
 {
     const ivec2 size = ivec2(SRC_W, SRC_H);
-    const uint rn = 2560u * 1440u, cut = 0x40000000u;
+    const uint rn = RING_W * RING_H, cut = 0x40000000u;
     const uint a = (pc.seq - 1u) % 3u, b = pc.seq % 3u;
     const bool turn = (tags.head & 4u) != 0u;
     const float t = pc.tg;

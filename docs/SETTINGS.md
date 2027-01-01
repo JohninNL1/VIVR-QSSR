@@ -1,6 +1,6 @@
 # PS5 VR settings
 
-DEV.11 requires firmware 13.60. It recognizes PPSA01547 and PPSA38500.
+DEV.12 requires firmware 13.60. It recognizes PPSA01547 and PPSA38500.
 Versions 01.002.001 and [01.003.001](vi-01.003.001.md) have a VR profile.
 The second needs DEV.8 or newer. [Installation](../README.md) covers controls and logs.
 
@@ -172,5 +172,6 @@ when frame generation loads.
 | `ps5-fg-nodbgwait` | Present skips the 25-second startup delay when a debugger is running. Leave it absent when other tools need time to finish. | wait | no (next launch) |
 | `ps5-fg-patch-skipintro-off` | present = the startup logo movie plays (the Skip intro logos patch stays out). The menu's Game patches page (on the TV): Skip intro logos | skipped | no (next launch) |
 | `ps5-fg-haze-reset-off` | Present disables clearing the heat-haze input after a renderer reset. | zeroing on | yes |
+| `ps5-fg-fullring` | present = the frame generator's buffers (its snapshot ring, scatter keys, dilated motion, steadied depth, pyramid level 0 and the headset's disparity map) are allocated for a 2560x1440 render, as before. Absent = they are sized for the render the game has when frame generation loads (PSSR 45 % on a Pro: 1728x972, ~160 MB less of the driver's pool; QSSR on a Base PS5, calculated: ~158 MiB less at 720p, ~129 at 900p, ~84 at 1116p; nothing saved at the game's own 1440p). A render that later grows past that size (the game's own graphics settings changed mid-session) gets real frames only until the game restarts, and the hybrid (`ps5-fg-hybrid`) is refused with a ring smaller than 1440p. Worker log `mvfg: render size at bring-up WxH -> the ring WxH`; a refusal is `mvfg: render size WxH is larger than the ring`. Upstream #250 (`3898674`) | sized | no (next launch) |
 
 In Pro PSSR mode the headset normally gets 2 generated frames per real one at 90 Hz whatever the TV's refresh: on a 60 Hz TV the game is still held to 30 fps (the TV shows the game's own frames while VR runs).
