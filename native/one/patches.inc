@@ -457,12 +457,11 @@ static int gp_psp_over(int i, char *name, size_t cap) {
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
     int p = 0;
     if (model == GP_MODEL_BASE && vr_profile_qssr(g_gp_profile)) {
-        if (vr_qssr_4k(g_gp_scene))
-            snprintf(id, cap, "%s", VR_720_X3_ID);
+        const char *scene_id = vr_qssr_scene_id(g_gp_scene);
+        if (scene_id)
+            snprintf(id, cap, "%s", scene_id);
         else if (g_gp_scene.ih == 900 && g_gp_scene.oh == 1080)
             snprintf(id, cap, "%s", VR_900_HD_ID);
-        else if (g_gp_scene.ih == 720 && g_gp_scene.oh == 1440)
-            snprintf(id, cap, "%s", VR_720_X2_ID);
         else
             snprintf(id, cap, "res-qssr-%u", g_gp_scene.ih);
         return 0; /* keep the saved resolution intact for STOCK */
@@ -641,8 +640,8 @@ int one_patch_game(int pid) {
      * generation still gets the fallback upscaler. A Pro only; /data/vivr/ps5-fg-keep-pssr wins over it. */
     const int pro = !vr && gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
     /* the VR graphics page's Pro settings (gp_vr_pro_read): at a VR launch with PSSR live (a PS5 Pro) */
-    const unsigned mip = vr && vr_qssr_2x(g_gp_profile, g_gp_scene) &&
-                         !strcmp(vr_res, VR_720_X2_ID) && gp_qssr_number(VR_Q_QUALITY, 1) == 1
+    const unsigned mip = vr && vr_qssr_picture(g_gp_profile, g_gp_scene) &&
+                         !strcmp(vr_res, vr_qssr_scene_id(g_gp_scene)) && gp_qssr_number(VR_Q_QUALITY, 1) == 1
                              ? gp_qssr_number(VR_Q_MIP, VR_MIP_BALANCED) : VR_MIP_STOCK;
     const int vp = vr && vr_pssr && pssr_live;
     struct gp_vr_pro vpro = {0, 0, 0};

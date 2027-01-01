@@ -5,6 +5,35 @@
 #include <cassert>
 #include <cstdio>
 #include <vector>
+#if defined(__x86_64__) && defined(__AVX2__)
+#include "../../vivr_dir.h"
+#include "../menu_draw.h"
+static void check_menu()
+{
+    md_state s{};
+    s.base_profile = true;
+    s.v[IT_VRQWORK] = VR_WORK_INPUT;
+    s.v[IT_VRQINPUT] = VR_INPUT_HYBRID;
+    for (int i = 0; i < 3; ++i)
+    {
+        md_qssr_apply(s.v, i);
+        assert(md_qssr_preset(s.v) == i && s.v[IT_VRQRENDER] == i + 1);
+        assert(s.v[IT_VRQWORK] == VR_WORK_INPUT && s.v[IT_VRQINPUT] == VR_INPUT_HYBRID);
+        assert(s.v[IT_VRPROFILE] == (i == 2 ? VR_QSSR_60 : VR_QSSR_40));
+        md_build_pages(s);
+        assert(md_row_of(11, IT_VRQPRESET) >= 0);
+        assert(md_row_of(MD_QSSR_PAGE, IT_VR40FG) >= 0 && md_row_of(MD_QSSR_PAGE, IT_VRQMASK) == 7);
+        assert(md_row_of(MD_QPICTURE_PAGE, IT_VRQHISTORY) == 7);
+        assert(!strcmp(MD_IT[IT_VRQINPUT].vals[VR_INPUT_HYBRID], "HYBRID"));
+        s.v[IT_VRQQUALITY] = 0;
+        md_build_pages(s);
+        assert(md_qssr_preset(s.v) == 3 && md_row_of(MD_QSSR_PAGE, IT_VRQWORK) == -1);
+    }
+    s.pro = true;
+    md_build_pages(s);
+    assert(md_row_of(11, IT_VRQPRESET) == -1 && g_md_rcount[MD_QSSR_PAGE] == 0);
+}
+#endif
 
 static void check_stream(const std::vector<uint32_t> &data)
 {
@@ -102,6 +131,9 @@ static int window_reader(int build, uintptr_t va, void *out, size_t count)
 
 int main(int argc, char **argv)
 {
+#if defined(__x86_64__) && defined(__AVX2__)
+    check_menu();
+#endif
     for (const char *id : {"PPSA01547", "PPSA38500"})
     {
         char record[64]{};
@@ -237,14 +269,45 @@ int main(int argc, char **argv)
         assert(vr_fg_path(VR_QSSR_60, doubled, path, 1) == path);
         for (unsigned opt : {720u, 900u})
             assert(vr_fg_path(VR_QSSR_40, vr_scene_for(VR_QSSR_40, opt, 1080), path, 1) == VR_FG_4K);
-        assert(vr_fg_block(path, 1, 1, 1280, 720) == path);
-        assert(vr_fg_block(path, 0, 1, 1280, 720) == VR_FG_4K);
-        assert(vr_fg_block(path, 1, 0, 1280, 720) == VR_FG_4K);
-        assert(vr_fg_block(path, 1, 1, 1600, 900) == VR_FG_4K);
+        assert(vr_fg_block(path, 1, 1, 1280, 720, doubled) == path);
+        assert(vr_fg_block(path, 0, 1, 1280, 720, doubled) == VR_FG_4K);
+        assert(vr_fg_block(path, 1, 0, 1280, 720, doubled) == VR_FG_4K);
+        assert(vr_fg_block(path, 1, 1, 1600, 900, doubled) == VR_FG_4K);
         assert(vr_fg_resolves(path, 2) == (path == VR_FG_DIRECT ? 0u : 2u));
     }
     assert(vr_fg_path(VR_QSSR_40, doubled, 9, 1) == VR_FG_4K);
     const auto high = vr_scene_for(VR_QSSR_40, 900, 1440);
+    for (auto scene : {fresh, high, vr_scene_for(VR_QSSR_60, 1116, 1440), vr_scene_for(initial, 720, 2160)})
+    {
+        assert(vr_qssr_picture(initial, scene) && !vr_qssr_picture(VR_STOCK, scene));
+        unsigned w, h;
+        assert(!vr_qssr_work(scene, VR_WORK_FULL, &w, &h) && w == scene.ow && h == scene.oh);
+        assert(!vr_qssr_work(scene, 42, &w, &h));
+        assert(vr_qssr_work(scene, VR_WORK_INPUT, &w, &h));
+        assert(w == scene.iw && h >= scene.ih && !(h % 8) && h - scene.ih < 8);
+        assert(vr_qssr_work(scene, VR_WORK_1080, &w, &h));
+        assert(w >= 1920 && h >= 1080 && w >= scene.iw && h >= scene.ih);
+        for (int path : {VR_FG_DIRECT, VR_FG_1440})
+        {
+            assert(vr_fg_path(initial, scene, path, 1) == path);
+            assert(vr_fg_path(initial, scene, path, 0) == VR_FG_4K);
+            assert(vr_fg_block(path, 1, 1, scene.iw, scene.ih, scene) == path);
+            assert(vr_fg_block(path, 1, 1, scene.iw, scene.ih - 1, scene) == VR_FG_4K);
+        }
+    }
+    assert(!strcmp(vr_qssr_scene_id(high), "res-qssr-900"));
+    assert(!vr_qssr_picture(initial, vr_scene_for(initial, 900, 1080)));
+    assert(!vr_qssr_scene_id({1600, 720, 2560, 1440}));
+    assert(vr_qssr_compact_ok(46923776, 65536, 1, VR_QSSR_4K_BYTES));
+    assert(!vr_qssr_compact_ok(46923776, 4096, 1, VR_QSSR_4K_BYTES));
+    assert(!vr_qssr_compact_ok(46923776, 65536, 2, VR_QSSR_4K_BYTES));
+    for (auto n : {0ull, 46923777ull, VR_QSSR_4K_BYTES, VR_QSSR_4K_BYTES + 65536})
+        assert(!vr_qssr_compact_ok(n, 65536, 1, VR_QSSR_4K_BYTES));
+    assert(vq::planeBytes(1600 * 900, true, true) == 5760000);
+    assert(vq::planeBytes(1600 * 900, false, false) == 23040000);
+    assert(vq::planeBytes(1600 * 900, true, false) == 0);
+    for (unsigned flags = 0; flags < 16; ++flags)
+        assert(vq::stockMask(flags & 1, flags & 2, flags & 4, flags & 8) == (flags == 7));
     assert(high.iw == 1600 && high.ih == 900 && high.ow == 2560 && high.oh == 1440);
     assert((high.ih + 7) / 8 == 113 && high.iw * high.ih % 64 == 0);
     assert(vr_scene_for(VR_QSSR_40, 1080, 1080).ih == 720);
@@ -355,33 +418,37 @@ int main(int argc, char **argv)
     memcpy(srv, uav, sizeof(srv));
     uint32_t hist[8]{};
     surface(hist, 2560, 1440, 0x47, 5);
-    assert(vq::historyPair(in, uav, hist, hist));
-    assert(!vq::historyPair(in, uav, uav, uav));
-    assert(!vq::historyPair(in, uav, hist, uav));
+    assert(vq::historyPair(in, uav, hist, hist, 1280, 720, 2560, 1440));
+    assert(!vq::historyPair(in, uav, uav, uav, 1280, 720, 2560, 1440));
+    assert(!vq::historyPair(in, uav, hist, uav, 1280, 720, 2560, 1440));
     // History and scene have different GPU tile modes in VI. Never
     // allow that exception for QSSR's main output or mismatched views.
     hist[3] = 0x90100fac;
     assert(!vq::surfaces(in, hist, hist, 1280, 720, 2560, 1440));
-    assert(vq::historyPair(in, uav, hist, hist));
+    assert(vq::historyPair(in, uav, hist, hist, 1280, 720, 2560, 1440));
     uint32_t other[8];
     memcpy(other, hist, sizeof(other));
     other[3] = 0x91b00fac;
-    assert(!vq::historyPair(in, uav, hist, other));
+    assert(!vq::historyPair(in, uav, hist, other, 1280, 720, 2560, 1440));
     other[3] = 0x90200fac;
-    assert(!vq::historyPair(in, uav, other, other));
+    assert(!vq::historyPair(in, uav, other, other, 1280, 720, 2560, 1440));
     other[3] = hist[3];
     other[5] = 0x700000;
-    assert(!vq::historyPair(in, uav, hist, other));
+    assert(!vq::historyPair(in, uav, hist, other, 1280, 720, 2560, 1440));
     hist[0] = in[1][0];
-    assert(!vq::historyPair(in, uav, hist, hist));
+    assert(!vq::historyPair(in, uav, hist, hist, 1280, 720, 2560, 1440));
     hist[0] = 5;
     hist[6] = 1;
-    assert(!vq::historyPair(in, uav, hist, hist));
+    assert(!vq::historyPair(in, uav, hist, hist, 1280, 720, 2560, 1440));
     surface(in[0], 1600, 900, 0x1d, 1);
     surface(in[1], 1600, 900, 0x16, 2);
     surface(in[2], 1600, 900, 0x47, 3);
     assert(vq::surfaces(in, uav, srv, 1600, 900, 2560, 1440));
     assert(!vq::surfaces(in, uav, srv, 1984, 1116, 2560, 1440));
+    hist[6] = 0;
+    assert(vq::historyPair(in, uav, hist, hist, 1600, 900, 2560, 1440));
+    assert(!vq::historyPair(in, uav, hist, hist, 1280, 720, 2560, 1440));
+    assert(!vq::historyPair(in, uav, hist, hist, 1600, 900, 3840, 2160));
     // The setup order captured in the base PS5's 97-word apply.
     std::vector<uint32_t> span;
     auto packet = [&](unsigned op, unsigned k)

@@ -11,7 +11,12 @@ enum { VR_STOCK, VR_60, VR_QSSR_60, VR_QSSR_40, VR_PROFILE_COUNT };
 #define VR_GEN_FLAG VIVR_DIR "ps5-fg-vr-qssr-gen"
 #define VR_900_HD_ID "res-qssr-900hd"
 #define VR_40_FG_FLAG VIVR_DIR "ps5-fg-vr-qssr-fg"
-/* Base 2x quality controls. All are latched at launch. */
+/* Base QSSR picture controls, latched at launch. */
+#define VR_Q_WORK VIVR_DIR "ps5-fg-vr-qssr-work"
+#define VR_Q_MASK VIVR_DIR "ps5-fg-vr-qssr-mask"
+#define VR_900_ID "res-qssr-900"
+#define VR_1116_ID "res-qssr-1116"
+enum { VR_WORK_FULL, VR_WORK_1080, VR_WORK_INPUT };
 #define VR_Q_QUALITY VIVR_DIR "ps5-fg-vr-qssr-quality"
 #define VR_Q_MIP VIVR_DIR "ps5-fg-vr-qssr-mip"
 #define VR_Q_EXPOSURE VIVR_DIR "ps5-fg-vr-qssr-exposure"
@@ -21,7 +26,7 @@ enum { VR_STOCK, VR_60, VR_QSSR_60, VR_QSSR_40, VR_PROFILE_COUNT };
 #define VR_Q_INPUT VIVR_DIR "ps5-fg-vr-qssr-input"
 #define VR_Q_HISTORY VIVR_DIR "ps5-fg-vr-qssr-history"
 enum { VR_MIP_STOCK, VR_MIP_BALANCED, VR_MIP_AUTO };
-enum { VR_INPUT_LINEAR, VR_INPUT_REVERSED, VR_INPUT_NATIVE };
+enum { VR_INPUT_LINEAR, VR_INPUT_REVERSED, VR_INPUT_NATIVE, VR_INPUT_HYBRID };
 #define VR_720_X2_ID "res-qssr-720x2"
 #define VR_720_X3_ID "res-qssr-720x3"
 /* PS5_QSSRProbe on base hardware, 2026-12-30: profile 0, 3840x2160,
@@ -137,6 +142,41 @@ static inline int vr_qssr_4k(vr_scene_size scene)
 {
     return scene.iw == 1280 && scene.ih == 720 && scene.ow == 3840 && scene.oh == 2160;
 }
+/* The same ID drives the loader and the current-process patch check. */
+static inline const char *vr_qssr_scene_id(vr_scene_size s)
+{
+    if (vr_qssr_4k(s)) return VR_720_X3_ID;
+    if (s.ow != 2560 || s.oh != 1440) return 0;
+    if (s.iw == 1280 && s.ih == 720) return VR_720_X2_ID;
+    if (s.iw == 1600 && s.ih == 900) return VR_900_ID;
+    if (s.iw == 1984 && s.ih == 1116) return VR_1116_ID;
+    return 0;
+}
+static inline int vr_qssr_picture(int profile, vr_scene_size s)
+{
+    return vr_profile_qssr(profile) && vr_qssr_scene_id(s) != 0;
+}
+/* Compact contexts use QSSR Bridge's kind 4 extension. Round only the
+ * working extent to full 8x8 groups. Dispatch still sees the real input. */
+static inline int vr_qssr_work(vr_scene_size s, int mode, unsigned *w, unsigned *h)
+{
+    *w = s.ow;
+    *h = s.oh;
+    if (!vr_qssr_scene_id(s) || (mode != VR_WORK_1080 && mode != VR_WORK_INPUT))
+        return 0;
+    *w = (s.iw + 7u) & ~7u;
+    *h = (s.ih + 7u) & ~7u;
+    if (mode == VR_WORK_1080 && *h < 1080) {
+        *w = 1920;
+        *h = 1080;
+    }
+    return 1;
+}
+static inline int vr_qssr_compact_ok(unsigned long long bytes, unsigned long long alignment,
+                                     unsigned long long blocks, unsigned long long full)
+{
+    return bytes && bytes < full && !(bytes & 65535u) && alignment == 65536 && blocks == 1;
+}
 static inline int vr_qssr_context_ok(vr_scene_size scene, unsigned long long bytes, unsigned long long alignment)
 {
     if (!bytes || !alignment || (alignment & (alignment - 1)))
@@ -157,13 +197,13 @@ static inline int vr_gen_for(int profile, int requested)
 }
 static inline int vr_fg_path(int profile, vr_scene_size scene, int requested, int verified)
 {
-    if (!verified || !vr_profile_qssr(profile) || scene.ih != 720 || (scene.oh != 1440 && !vr_qssr_4k(scene)))
+    if (!verified || !vr_qssr_picture(profile, scene))
         return VR_FG_4K;
     return requested == VR_FG_DIRECT || requested == VR_FG_1440 ? requested : VR_FG_4K;
 }
-static inline int vr_fg_block(int path, int stereo, int classic, unsigned w, unsigned h)
+static inline int vr_fg_block(int path, int stereo, int classic, unsigned w, unsigned h, vr_scene_size scene)
 {
-    return stereo && classic && w == 1280 && h == 720 ? path : VR_FG_4K;
+    return stereo && classic && vr_qssr_scene_id(scene) && w == scene.iw && h == scene.ih ? path : VR_FG_4K;
 }
 static inline unsigned vr_fg_resolves(int path, unsigned gens)
 {

@@ -27,7 +27,7 @@ void main() {
     bool reverseZ=(pc.phase&4u)!=0u, direct=(pc.phase&8u)!=0u;
 #ifdef QSSR_HISTORY
     if (phase==3u) {
-        // Only a validated, distinct 2560x1440 history UAV reaches this pass.
+        // Only a validated, distinct history UAV at output size reaches this pass.
         imageStore(history,p,texelFetch(resolved,p,0));
         return;
     }
@@ -46,6 +46,12 @@ void main() {
             atomicAdd(q.words[at+2u],1u);
         uint packedMV=validMV ? packHalf2x16(mv) : 0u;
         early.px[i]=uvec2(packedMV,floatBitsToUint(validZ ? z : 0.));
+        // HYBRID uses the real colour and reversed depth, with a single
+        // linear RG16F plane so invalid motion never reaches reconstruction.
+        if ((pc.phase & 16u) != 0u) {
+            q.words[i]=packedMV;
+            return;
+        }
         if (direct) return;
         vec4 c=texelFetch(sceneTex,p,0);
         q.words[3u*n+i]=floatBitsToUint(reverseZ ? (validZ ? z : 0.) : (validZ ? 1.-z : 1.));

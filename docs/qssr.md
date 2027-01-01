@@ -1,6 +1,6 @@
 # VIVR renderer selection
 
-DEV.6 uses QSSR only on Base and Slim. PS5 Pro uses PSSR exclusively.
+DEV.7 uses QSSR only on Base and Slim. PS5 Pro uses PSSR exclusively.
 Firmware 13.60 and VI 01.002.001 are required for VR on either supported title ID.
 01.003.001 is recognized only. It remains in 2D. See [settings](SETTINGS.md#automatic-renderer).
 
@@ -8,6 +8,60 @@ Firmware 13.60 and VI 01.002.001 are required for VR on either supported title I
 v01.002.001, the alpha.1 launcher required the Longshot package, which VI rejected with
 `0x80020063`. Version 0.3.0 uses VI's SDK pair and a separate output scale.
 Do not mix the v0.3.0 module with the alpha.1 launcher.
+
+## DEV.7 rendering options
+
+This section covers the 0.3.1 development branch. Older DEV.7 measurements
+below are from the earlier 0.3.0 series. No new hardware timings are available.
+
+In **VR graphics**, choose **QSSR preset** to compare three 1440p scenes.
+All three enable Enhanced, BLEND 60 and the 1440p stereo intermediate.
+The preset leaves the other picture settings alone. The first launch
+still uses AUTO at 40 game fps, with the original full context.
+
+| Preset | Game input | Game fps target | INPUT working extent | Balanced mip bias target |
+| --- | --- | --- | --- | --- |
+| Performance | 1280 × 720 | 40 | 1280 × 720 | −1 |
+| Balanced | 1600 × 900 | 40 | 1600 × 904 | −0.68 |
+| Quality | 1984 × 1116 | 30 | 1984 × 1120 | −0.37 |
+
+The bias targets follow log2(input width / output width). The existing
+Balanced patch asks the game's sampler for the scale correction without
+the additional level. Verify the actual bias in the worker log. The 1080p
+target retains its previous path. 4K TEST still requires a 720p input.
+
+**QSSR settings → QSSR work size** changes the context independently of
+the input, output and eyes. FULL keeps the original module call. INPUT
+rounds the internal extent up to multiples of eight. 1080P+ uses at
+least 1920 × 1080. The dispatch still covers the exact game rectangle.
+The kind 4 layout follows QSSR Bridge at c1bce81. A rejected requirements
+query, unexpected alignment, multiple blocks or no saving selects FULL.
+Creation or dispatch failure retains the existing VR shutdown policy.
+The full 4K eye allocation reserve is intentionally retained before the
+module reports requirements. Only a completed compact frame displays WORK
+in the headset. Check the log for actual bytes and working dimensions.
+
+**QSSR picture → Scene inputs → HYBRID** samples native colour and reversed
+depth. It stages sanitized RG16F motion, preserving the early stereo snapshot.
+It allocates 4 bytes per source pixel versus 16 for REVERSED and zero for
+NATIVE, excluding shared scratch and fences. At 900p HYBRID saves 17,280,000
+bytes of staging. Direct depth still relies on GTA's valid depth samples.
+Scene and eye sharpening are independent. Compare scene 0/15 and eye
+25/50 at fixed input before adding extra texture bias.
+
+**Mask frames → BOTH** keeps GTA's mask-producing passes and QSSR colour.
+GAME lets GTA alone resolve the first masked frame after an accepted
+unmasked one. This can temporarily lose stereo motion and resets QSSR history.
+Subsequent consecutive mask frames retain both paths. This does not implement
+the Pro renderer's separate TAA2 layer. Earlier sampled sessions recorded
+no mask frames, so leave BOTH selected unless specifically testing that path.
+
+For acceptance compare Performance and Balanced at FULL first. Next vary
+only work size, then only input staging. Hold HDR, eye scale, generation,
+save and camera fixed. Check per-stage GPU times, actual stereo path, scene
+completion, delivered pairs, early snapshots, map transitions and fine
+edges in motion. Keep the existing 60-submission cadence. Stop at any
+instability. No throughput gain or physical headset stability is implied.
 
 ## Release baseline
 
@@ -231,8 +285,7 @@ logged flags for reversed depth (1), scene metering (2) and sharpening (8).
 A rejected minimal stream stops QSSR. The map copy validates the history views
 independently because VI tiles them differently from the main scene.
 
-The picture menu applies these changes only to 1280 × 720 → 2560 × 1440 at either
-game rate. Use **Graphics → QSSR settings → QSSR picture**. Relaunch to apply.
+The original 2x tests used 1280 × 720 → 2560 × 1440. DEV.7 extends the picture menu to the other 1440p inputs and 4K TEST. Use **Graphics → QSSR settings → QSSR picture**. Relaunch to apply.
 CONTROL keeps the original sign, converted depth, fixed exposure, global eye sharpening
 and original TAA preparation. ENHANCED defaults are in [Settings](SETTINGS.md).
 
@@ -250,7 +303,7 @@ and original TAA preparation. ENHANCED defaults are in [Settings](SETTINGS.md).
   GPU checks. Native motion bypasses the staging shader's invalid-vector cleanup.
   Only the recognized two-grid DEV.7 stream with matched release/wait pairs can
   skip preparation. Check the actual skip counter. A rejected layout stays on TAA.
-* GTA retains auxiliary views. A mask request with both handles keeps both original
+* GTA retains auxiliary views. In BOTH mode a mask request with both handles keeps both original
   passes before QSSR so GTA produces its own masks. Missing handles leave TAA in charge.
   An eligible map history update copies resolved FP16 into the current history UAV
   without changing the selectors. If the pair cannot be verified, keep GTA's own work.
@@ -258,7 +311,7 @@ and original TAA preparation. ENHANCED defaults are in [Settings](SETTINGS.md).
 
 For the next PS5 session keep both sizes, eye scale, HDR, save and time of day fixed.
 Start with 40 fps and generation OFF. Compare CONTROL and ENHANCED, then NATIVE.
-Check `/data/vivr/ps5-worker.txt` for advancing completions, `QSSR 2x`, actual bias,
+Check `/data/vivr/ps5-worker.txt` for advancing completions, `QSSR picture`, actual bias,
 history time, retained TAA and skipped preparation. Check `/data/vivr/ps5-vr.txt`
 for delivered pairs, holds and missed flips. After a map open/close and a camera cut,
 look for stale frames. Compare slow daylight pans, vegetation, fine wires and night
@@ -295,8 +348,7 @@ checks fail VR stays off. That does not lower the game's allocated scene resolut
 
 ## Stereo paths
 
-With generation enabled, the menu shows **Stereo path** at 720p → 1440p with 40 game fps
-and at 720p → 4K with either game rate. **Stereo path → 4K** controls the intermediate colour
+With generation enabled, the menu shows **Stereo path** for 1440p and 4K at either game rate. **Stereo path → 4K** controls the intermediate colour
 image, independently of **QSSR target → 4K TEST**.
 The loader verifies the game build and the module checks the current launch and timing patch.
 
@@ -359,9 +411,9 @@ the game's color, motion towards the previous frame in render pixels and reverse
 depth to near zero and supplies single-level linear RGBA16F, RG16F and R32F planes to Mfsr2b.
 The scene target is 2560 × 1440, 1920 × 1080 or experimental 3840 × 2160.
 QSSR writes directly into the game's uncompressed scene target before later effects and HUD composition.
-Except in NATIVE, motion, depth and input color are staged. This avoids a separate 28.125 MiB output allocation at 1440p.
+HYBRID stages only motion, NATIVE stages none, and the other modes stage motion, depth and input color. This avoids a separate 28.125 MiB output allocation at 1440p.
 The second shader samples the scene target to confirm GPU completion.
-DEV.7 also stores the original reversed-Z depth and motion before the game can reuse the images.
+VIVR also stores the original reversed-Z depth and motion before the game can reuse the images.
 Each accepted dispatch labels the snapshot with the expected game frame. MOTION checks that
 label, size, duplicate status and field validity before using it. See [input diagnostics](dev7-inputs.md).
 The VR settings page reports active QSSR only after a completed GPU sample. An initialization

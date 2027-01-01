@@ -46,7 +46,7 @@ static_assert(sizeof(Parameters) == 128 && offsetof(Parameters, reset) == 0x64 &
               offsetof(Parameters, jx) == 0x44);
 struct Quality
 {
-    bool enabled, exposure, match, history, reversed, direct;
+    bool enabled, exposure, match, history, reversed, direct, hybrid, stockMasks;
     float detail;
 };
 static Quality quality;
@@ -223,7 +223,8 @@ static bool prepare(VkDevice dev)
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
         const unsigned operation = phase == 2 ? 3u : (phase && g_fg_check_on ? 2u : phase);
-        const uint32_t pc[] = {operation | (quality.reversed ? 4u : 0u) | (quality.direct ? 8u : 0u),
+        const uint32_t pc[] = {operation | (quality.reversed ? 4u : 0u) | (quality.direct ? 8u : 0u) |
+                               (quality.hybrid ? 16u : 0u),
                                index, iw, ih, planes / 4};
         vkCmdPushConstants(c, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         vkCmdDispatch(c, phase == 2 ? ow / 8 : phase ? 1 : (iw + 7) / 8,
@@ -299,22 +300,25 @@ static const char *start(VmaAllocator allocator)
     if (!iw || iw > FG_RW || !ih || ih > FG_RH)
         return "motion scratch extent";
     pixels = iw * ih;
-    if (vr_qssr_2x(g_vr_profile, g_vr_scene) && vr_read_number(VR_Q_QUALITY, 1, 0, 1) == 1)
+    if (g_vr_scene_verified && vr_qssr_picture(g_vr_profile, g_vr_scene) &&
+        vr_read_number(VR_Q_QUALITY, 1, 0, 1) == 1)
     {
         quality.enabled = true;
         quality.exposure = vr_read_number(VR_Q_EXPOSURE, 1, 0, 1) == 1;
         quality.match = vr_read_number(VR_Q_JITTER, 1, 0, 1) == 1;
         quality.detail = vr_read_number(VR_Q_DETAIL, 15, 0, 100) * .01f;
         quality.history = vr_read_number(VR_Q_HISTORY, 1, 0, 1) == 1;
-        const int input = int(vr_read_number(VR_Q_INPUT, VR_INPUT_REVERSED, 0, VR_INPUT_NATIVE));
-        quality.direct = input == VR_INPUT_NATIVE;
+        const int input = int(vr_read_number(VR_Q_INPUT, VR_INPUT_REVERSED, 0, VR_INPUT_HYBRID));
+        quality.hybrid = input == VR_INPUT_HYBRID;
+        quality.direct = input == VR_INPUT_NATIVE || quality.hybrid;
+        quality.stockMasks = vr_read_number(VR_Q_MASK, 0, 0, 1) == 1;
         quality.reversed = input != VR_INPUT_LINEAR;
         const int eye = int(vr_read_number(VR_Q_EYE, 50, -1, 100));
         __atomic_store_n(&g_vr_q_eye, eye, __ATOMIC_RELAXED);
-        flog(logfile, "QSSR: enhanced 2x, inputs %d, exposure %d, jitter match %d, scene %.2f eye %d, history %d\n",
+        flog(logfile, "QSSR: enhanced, inputs %d, exposure %d, jitter match %d, scene %.2f eye %d, history %d\n",
              input, int(quality.exposure), int(quality.match), double(quality.detail), eye, int(quality.history));
     }
-    planes = quality.direct ? 0u : pixels * 16; // early stereo copy lives independently in MOTION scratch
+    planes = planeBytes(pixels, quality.direct, quality.hybrid); // early stereo copy lives independently in MOTION scratch
     // A CPU write to a new slot must not dirty a neighbour's GPU result.
     workspace = planes + 64u * CMD_RING;
     if (pixels % 64 || planes % 256)
@@ -352,7 +356,7 @@ static const char *start(VmaAllocator allocator)
     const auto create = reinterpret_cast<ContextOp>(base + 0x120);
     const auto release = reinterpret_cast<Release>(base + 0x130);
     dispatch = reinterpret_cast<Dispatch>(base + 0x140);
-    alignas(64) uint64_t args[8]{}, req[3]{};
+    alignas(64) uint64_t args[8]{}, req[6]{};
     args[5] = ow | (oh << 16);
     int rc = init();
     if (!rc)
@@ -361,8 +365,34 @@ static const char *start(VmaAllocator allocator)
          (unsigned long long)req[1]);
     if (rc)
         return failure("module initialization or requirements failed", rc);
-    if (!vr_qssr_context_ok(g_vr_scene, req[0], req[1]))
+    if (!vr_qssr_context_ok(g_vr_scene, req[0], req[1]) || req[2] != 1)
         return "unsupported context";
+    const int mode = quality.enabled ? int(vr_read_number(VR_Q_WORK, VR_WORK_FULL, 0, VR_WORK_INPUT)) : VR_WORK_FULL;
+    unsigned workW, workH;
+    alignas(64) ContextSettings settings{};
+    const ContextSettings *selected = nullptr;
+    if (vr_qssr_work(g_vr_scene, mode, &workW, &workH))
+    {
+        settings = {4, uint16_t(workW), uint16_t(workH), -1, 1, {}};
+        alignas(64) uint64_t compact[6]{};
+        const int result = requirements(compact, args, &settings, nullptr);
+        if (!result && vr_qssr_compact_ok(compact[0], compact[1], compact[2], req[0]))
+        {
+            selected = &settings;
+            memcpy(req, compact, sizeof(req));
+        }
+        else
+        {
+            flog(logfile, "QSSR: working %ux%u rejected rc %#x bytes %llu align %llu blocks %llu, using full\n",
+                 workW, workH, result, (unsigned long long)compact[0], (unsigned long long)compact[1],
+                 (unsigned long long)compact[2]);
+            workW = ow;
+            workH = oh;
+        }
+    }
+    flog(logfile, "QSSR: working %ux%u, %s context %llu bytes, staging %u bytes\n",
+         workW, workH, selected ? "compact" : "full", (unsigned long long)req[0], planes);
+    g_vr_q_work_h = selected ? workH : 0;
     const uint64_t available = vr_log_free_dmem("before QSSR");
     const uint64_t need = VR_HMD2_RESERVE + req[0] + workspace + 65536 + CMD_RING * stride;
     if (oh == 2160)
@@ -377,7 +407,7 @@ static const char *start(VmaAllocator allocator)
     alignas(64) uint64_t record[] = {uint64_t(phys), req[0]};
     args[2] = uintptr_t(record);
     args[3] = 1;
-    rc = create(&context, args, nullptr, nullptr);
+    rc = create(&context, args, selected, nullptr);
     if (rc || !context)
     {
         flog(logfile,"QSSR: createContext failed %#x\n",rc);
@@ -496,7 +526,7 @@ static bool captureHistory(Target &t, uint64_t self)
     // The title restores unscaled history only in mode zero.
     t.needsHistory = mode == 0;
     if (calls < 2)
-        flog(logfile, "QSSR 2x: history mode %u selectors %u/%u\n", mode, index, unsigned(v[0x1d1]));
+        flog(logfile, "QSSR picture: history mode %u selectors %u/%u\n", mode, index, unsigned(v[0x1d1]));
     if (!t.needsHistory || index > 1 || v[0x1d1] != (index ^ 1))
         return false;
     const auto resource = field(mv_ld(self, 0x278 + 8 * index), 8);
@@ -506,12 +536,12 @@ static bool captureHistory(Target &t, uint64_t self)
     const bool writable = view(writeView, t.history);
     const bool sampled = view(field(resource, 0x28), read);
     if (calls < 2)
-        flog(logfile, "QSSR 2x: history pair %d write %d read %d, formats %u/%u, dimensions %#x/%#x, "
+        flog(logfile, "QSSR picture: history pair %d write %d read %d, formats %u/%u, dimensions %#x/%#x, "
                       "layout %#x/%#x, mip %#x, tiling %#x, metadata %d\n",
              int(paired), int(writable), int(sampled), t.history[1] >> 20 & 511, read[1] >> 20 & 511,
              t.history[2], read[2], t.history[3], read[3], t.history[4], t.history[5],
              int(t.history[6] || t.history[7] || read[6] || read[7]));
-    return paired && writable && sampled && historyPair(g_mv_words, t.uav, t.history, read);
+    return paired && writable && sampled && historyPair(g_mv_words, t.uav, t.history, read, iw, ih, ow, oh);
 }
 static bool capture(Target &t, uint64_t self)
 {
@@ -646,7 +676,7 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
                  (unsigned long long)completed, double(rgb[0]), double(rgb[1]), double(rgb[2]),
                  double(sync[2] - sync[1]) * 1e-5, double(sync[3] - sync[2]) * 1e-5, double(sync[4] - sync[3]) * 1e-5);
         if (quality.enabled && (completed == 1 || completed % 900 == 0 || (g_vr_timing_on && completed % 30 == 0)))
-            flog(logfile, "QSSR 2x: GPU history %.3f ms, recorded copies %llu mask frames %llu aux %llu prep skipped %llu\n",
+            flog(logfile, "QSSR picture: GPU history %.3f ms, recorded copies %llu mask frames %llu aux %llu prep skipped %llu\n",
                  s.copied ? double(sync[5] - sync[4]) * 1e-5 : 0.0, (unsigned long long)copies,
                  (unsigned long long)masked, (unsigned long long)auxiliary, (unsigned long long)skippedPrep);
         s.busy = false;
@@ -659,7 +689,10 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
         // Read exactly the current scene, motion and depth SRVs. The
         // earlier descriptor validation checks formats, sizes and aliases.
         memcpy(desc[1], g_mv_words[2], 32);
-        memcpy(desc[2], g_mv_words[0], 32);
+        if (quality.hybrid)
+            describe(desc[2], 0, iw, ih, 0x1d, 0x22c);
+        else
+            memcpy(desc[2], g_mv_words[0], 32);
         memcpy(desc[3], g_mv_words[1], 32);
     }
     else
@@ -783,7 +816,7 @@ static const char *reconstruct(const Target &t, uint64_t self, bool draw)
     {
         float bias;
         memcpy(&bias, reinterpret_cast<const void *>(self + 0xac), sizeof(bias));
-        flog(logfile, "QSSR 2x: frame %u jitter %.4f %.4f to %.4f %.4f, flags %#x, mip %.3f, "
+        flog(logfile, "QSSR picture: frame %u jitter %.4f %.4f to %.4f %.4f, flags %#x, mip %.3f, "
                       "native %d, mask %d, history %d, retain TAA %d, skip prep %d\n",
              flip, double(rawX), double(rawY), double(p.jx), double(p.jy), p.options, double(bias),
              int(quality.direct), int(t.masks), int(t.copy), int(retain), int(policy == StockWork::SkipBoth));
@@ -819,7 +852,16 @@ static uint64_t apply(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e
         c = uintptr_t(fallback);
     }
     const uint64_t result = game(a, b, c, d, e, f);
-    const char *why = valid ? reconstruct(target, b, running) :
+    // Optional single stock frame at mask onset. The game's own pass
+    // produces both masks and colour. Never drop a sustained sequence of
+    // scene frames or splice partial auxiliary commands into the stream.
+    static bool wasMasked;
+    static uint64_t stockMasks;
+    const bool gameMask = valid && stockMask(quality.stockMasks, target.masks, previous, wasMasked);
+    wasMasked = valid && target.masks;
+    if (gameMask && (++stockMasks == 1 || stockMasks % 120 == 0))
+        flog(logfile, "QSSR: isolated stock mask frames %llu\n", (unsigned long long)stockMasks);
+    const char *why = gameMask ? "stock mask frame" : valid ? reconstruct(target, b, running) :
                       target.extra ? "stock auxiliary view" : "texture contract or command buffer unavailable";
     if (active && quality.enabled && target.extra)
         ++auxiliary;
@@ -833,7 +875,7 @@ static uint64_t apply(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e
         ++calls;
         // Menus and auxiliary views may omit the scene for many frames.
         // They do not represent a failed reconstruction of the world.
-        misses = why && !target.extra && !g_vr_paused ? misses + 1 : 0;
+        misses = why && !gameMask && !target.extra && !g_vr_paused ? misses + 1 : 0;
         // Brief layout changes occur during menus and loading. A terminal
         // failure or sustained loss of the renderer ends VR for this launch.
         if (stopped || misses >= 60)

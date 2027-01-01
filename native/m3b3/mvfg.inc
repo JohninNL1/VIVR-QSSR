@@ -1343,7 +1343,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         s_said = now;
     }
     g_fg_block_classic = classic;
-    g_vr_fg_block = vr_fg_block(g_vr_fg_block, g_fg_vr_wants, classic, rw, rh);
+    g_vr_fg_block = vr_fg_block(g_vr_fg_block, g_fg_vr_wants, classic, rw, rh, g_vr_scene);
     if (g_vr_fg_path != VR_FG_4K)
     {
         static int last_path = -1;

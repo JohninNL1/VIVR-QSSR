@@ -28,20 +28,29 @@ An asterisk means a change takes effect on the next launch. Close the menu to sa
 | Frame generation | `/data/vivr/ps5-fg-vr-qssr-gen` | OFF (`0`), BLEND 60 (absent or `1`), experimental WARP 60 (`2`) |
 | Render resolution | `/data/vivr/ps5-fg-vr-qssr-render` | AUTO (absent or `0`), `720`, `900` or `1116` |
 | QSSR target | `/data/vivr/ps5-fg-vr-qssr-target` | `1080`, `1440` (default) or experimental `2160` (development build only) |
-| Stereo path | `/data/vivr/ps5-fg-vr-qssr-fg` | 4K (`0`), 1440P (absent or `1`), DIRECT (`2`). With generation on, available for 40 game fps at 720p → 1440p or either game rate at 720p → 4K. |
+| Stereo path | `/data/vivr/ps5-fg-vr-qssr-fg` | 4K (`0`), 1440P (absent or `1`), DIRECT (`2`). With generation on, available at either game rate for 1440p or 4K output. |
 
-**QSSR picture** appears for 720p → 1440p only. All rows apply on relaunch. CONTROL
+**VR graphics → QSSR preset** sets the game rate, input, 1440p target,
+BLEND 60, 1440P stereo path and Enhanced. Performance uses 720p at 40,
+Balanced uses 900p at 40 and Quality uses 1116p at 30. The label follows
+the saved rows. Other combinations display CUSTOM. Picture tuning stays
+independent, including work size and mask handling.
+
+**QSSR picture** appears for 1440p and 4K targets. The two extra settings
+below it on the QSSR settings page appear only in Enhanced. All rows apply on relaunch. CONTROL
 ignores the other picture settings and leaves their saved values intact.
 
 | Picture row | File | Values |
 | --- | --- | --- |
+| QSSR work size | `/data/vivr/ps5-fg-vr-qssr-work` | FULL (0, default), 1080P+ (1), INPUT (2) |
+| Mask frames | `/data/vivr/ps5-fg-vr-qssr-mask` | BOTH (0, default), GAME (1, experimental) |
 | Reconstruction | `/data/vivr/ps5-fg-vr-qssr-quality` | CONTROL (0), ENHANCED (1, default) |
 | Texture detail | `/data/vivr/ps5-fg-vr-qssr-mip` | STOCK (0), BALANCED (1, default), AUTO (2) |
 | QSSR exposure | `/data/vivr/ps5-fg-vr-qssr-exposure` | FIXED (0), AUTO (1, default) |
 | Scene sharpness | `/data/vivr/ps5-fg-vr-qssr-detail` | Percent, default 15, zero disables the pass |
 | Eye sharpness | `/data/vivr/ps5-fg-vr-qssr-eye` | Percent, default 50. GLOBAL (−1) uses `/data/vivr/ps5-fg-vr-sharp` |
 | Jitter | `/data/vivr/ps5-fg-vr-qssr-jitter` | ORIGINAL (0), MATCH (1, default) |
-| Scene inputs | `/data/vivr/ps5-fg-vr-qssr-input` | LINEAR (0), REVERSED (1, default), NATIVE (2, experimental) |
+| Scene inputs | `/data/vivr/ps5-fg-vr-qssr-input` | LINEAR (0), REVERSED (1, default), NATIVE (2), HYBRID (3). Both direct input modes are experimental |
 | Map history | `/data/vivr/ps5-fg-vr-qssr-history` | OFF (0), ON (1, default) |
 
 On a fresh VR install or after **Reset to defaults**, QSSR 40→60 uses BLEND 60, AUTO 720p input,

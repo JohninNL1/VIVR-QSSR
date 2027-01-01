@@ -253,10 +253,29 @@ inline unsigned effectSubset(unsigned requested, unsigned attempt)
         return requested & ~(attempt == 1 ? 2u : 8u);
     return requested & ~10u;
 }
-inline bool historyPair(const uint32_t in[3][8], const uint32_t *scene, const uint32_t *uav, const uint32_t *srv)
+// Kind 4 as used by QSSR Bridge (agent/qssr.c, c1bce81).
+// The working extent is a limit, separate from the active dispatch rectangle.
+struct ContextSettings
 {
-    return surface(scene, 2560, 1440, 0x47) && scene[3] == 0x91b00fac &&
-           surfaces(in, uav, srv, 1280, 720, 2560, 1440, true) && !sameBase(scene, uav) &&
+    uint32_t kind;
+    uint16_t width, height;
+    int32_t option;
+    uint8_t enabled, reserved[19];
+};
+static_assert(sizeof(ContextSettings) == 32);
+inline unsigned planeBytes(unsigned pixels, bool direct, bool hybrid)
+{
+    return pixels * (hybrid ? 4u : direct ? 0u : 16u);
+}
+inline bool stockMask(bool enabled, bool masks, bool previous, bool consecutive)
+{
+    return enabled && masks && previous && !consecutive;
+}
+inline bool historyPair(const uint32_t in[3][8], const uint32_t *scene, const uint32_t *uav, const uint32_t *srv,
+                        unsigned iw, unsigned ih, unsigned ow, unsigned oh)
+{
+    return surface(scene, ow, oh, 0x47) && scene[3] == 0x91b00fac &&
+           surfaces(in, uav, srv, iw, ih, ow, oh, true) && !sameBase(scene, uav) &&
            scene[2] == uav[2] && !memcmp(scene + 4, uav + 4, 4 * sizeof(uint32_t)) &&
            !memcmp(uav + 2, srv + 2, 6 * sizeof(uint32_t));
 }

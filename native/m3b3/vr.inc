@@ -83,6 +83,7 @@ static unsigned g_vr_q_error; // published before VR_Q_DISABLED, zero when no AP
 static int g_vr_q_status = VR_Q_PENDING; /* Only a retired slot with a finite sample counts as active. */
 // Only use the reconstruction-specific eye filter after GPU confirmation.
 static int g_vr_q_eye = -1;
+static unsigned g_vr_q_work_h; // published with VR_Q_ACTIVE after GPU completion
 // No extra system-service import in the game module. The loader relays
 // one PID-bound reason to the TV even when the headset never starts.
 static void vr_disable_output(const char *reason)
@@ -100,7 +101,7 @@ static void vr_disable_output(const char *reason)
 static bool g_vr_profile_supported;
 static bool g_vr_session_allowed; // flat launches never turn into TAA VR on hot-plug
 static bool g_vr_pro_pssr;
-static bool g_vr_4k_patch; // only set from this process's applied patch list
+static bool g_vr_4k_patch, g_vr_scene_verified; // only set from this process's applied patch list
 static void vr_profile_init()
 {
     char launch[256];
@@ -130,7 +131,7 @@ static void vr_profile_init()
     g_vr_scene = vr_scene_for(g_vr_profile, render, target);
     g_vr_gen = vr_gen_for(g_vr_profile, gen);
     const bool uhd = vr_qssr_4k(g_vr_scene);
-    if (g_vr_profile == VR_QSSR_40 || uhd)
+    if (g_vr_profile == VR_QSSR_40 || vr_qssr_picture(g_vr_profile, g_vr_scene))
     {
         /* The loader reads back the code sites. An external resolution
          * patch or an old session's report must not authorize 4K. */
@@ -138,7 +139,13 @@ static void vr_profile_init()
         int owner = -1;
         const bool current = sw_read_file(VR_GAME_PATCHES_FILE, state, sizeof(state)) > 0 &&
                              sscanf(state, "# pid %d", &owner) == 1 && owner == pid;
-        g_vr_4k_patch = uhd && current && strstr(state, "\n" VR_720_X3_ID "\n");
+        const char *sceneId = vr_qssr_scene_id(g_vr_scene);
+        char match[48];
+        if (current && sceneId) {
+            snprintf(match, sizeof(match), "\n%s\n", sceneId);
+            g_vr_scene_verified = strstr(state, match) != nullptr;
+        }
+        g_vr_4k_patch = uhd && g_vr_scene_verified;
         if (g_vr_profile == VR_QSSR_40)
         {
             const bool applied = current && (strstr(state, "\n" VR_40_ID "\n") || strstr(state, "\n" VR_40_TV_ID "\n"));
@@ -146,14 +153,13 @@ static void vr_profile_init()
             if (g_vr_profile != VR_QSSR_40)
                 flog(VIVR_DIR "ps5-worker.txt", "QSSR 40: no verified timing patch, using a 30 fps game cap\n");
         }
-        if (g_vr_gen != VR_GEN_OFF && g_vr_scene.ih == 720 && (g_vr_scene.oh == 1440 || uhd))
+        if (g_vr_gen != VR_GEN_OFF && sceneId)
         {
             char path[16] = {};
             int requested = VR_FG_1440;
             if (sw_read_file(VR_40_FG_FLAG, path, sizeof(path)) > 0)
                 requested = (path[1] == 0 || path[1] == '\n' || path[1] == '\r') ? path[0] - '0' : VR_FG_4K;
-            const bool patched = uhd ? g_vr_4k_patch : current && strstr(state, "\n" VR_720_X2_ID "\n");
-            g_vr_fg_path = vr_fg_path(g_vr_profile, g_vr_scene, requested, patched);
+            g_vr_fg_path = vr_fg_path(g_vr_profile, g_vr_scene, requested, g_vr_scene_verified);
         }
     }
 }

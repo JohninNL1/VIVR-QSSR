@@ -397,7 +397,10 @@ static bool vrp_status(const char *buf)
         }
         else if (status == VR_Q_ACTIVE)
         {
-            snprintf(active, sizeof(active), "QSSR active  %uP → %uP", g_vr_scene.ih, g_vr_scene.oh);
+            if (g_vr_q_work_h)
+                snprintf(active, sizeof(active), "QSSR %uP → %uP  WORK %uP", g_vr_scene.ih, g_vr_scene.oh, g_vr_q_work_h);
+            else
+                snprintf(active, sizeof(active), "QSSR active  %uP → %uP", g_vr_scene.ih, g_vr_scene.oh);
             s = active;
         }
         else
@@ -615,6 +618,7 @@ static void menu_refresh(void)
     g_ival[IT_PRESET] = shown >= 0 ? shown : n;
 #if G6_VR
     g_ival[IT_VRGPRESET] = mvr_gpreset();
+    g_ival[IT_VRQPRESET] = md_qssr_preset(g_ival);
     g_ival[IT_VRQFPS] = g_ival[IT_VRPROFILE] == VR_QSSR_40;
 #endif
     md_state s = {};
@@ -841,12 +845,14 @@ struct mvr_num
 #define MVR_RES_FLAG VIVR_DIR "ps5-fg-vr-res" /* the VR render resolution (native/one/patches.inc gp_vr_res) */
 static const mvr_num MVR_NUM[] = {
     {IT_VRQQUALITY, VR_Q_QUALITY, 1, 2, {0, 1}},
+    {IT_VRQWORK, VR_Q_WORK, VR_WORK_FULL, 3, {VR_WORK_FULL, VR_WORK_1080, VR_WORK_INPUT}},
+    {IT_VRQMASK, VR_Q_MASK, 0, 2, {0, 1}},
     {IT_VRQMIP, VR_Q_MIP, VR_MIP_BALANCED, 3, {VR_MIP_STOCK, VR_MIP_BALANCED, VR_MIP_AUTO}},
     {IT_VRQEXPOSURE, VR_Q_EXPOSURE, 1, 2, {0, 1}},
     {IT_VRQDETAIL, VR_Q_DETAIL, 15, 6, {0, 10, 15, 20, 25, 50}},
     {IT_VRQEYE, VR_Q_EYE, 50, 6, {-1, 0, 25, 50, 75, 100}},
     {IT_VRQJITTER, VR_Q_JITTER, 1, 2, {0, 1}},
-    {IT_VRQINPUT, VR_Q_INPUT, VR_INPUT_REVERSED, 3, {VR_INPUT_LINEAR, VR_INPUT_REVERSED, VR_INPUT_NATIVE}},
+    {IT_VRQINPUT, VR_Q_INPUT, VR_INPUT_REVERSED, 4, {VR_INPUT_LINEAR, VR_INPUT_REVERSED, VR_INPUT_NATIVE, VR_INPUT_HYBRID}},
     {IT_VRQHISTORY, VR_Q_HISTORY, 1, 2, {0, 1}},
     {IT_VRQGEN, VR_GEN_FLAG, VR_GEN_DEFAULT, 3, {VR_GEN_OFF, VR_GEN_BLEND, VR_GEN_WARP}},
     {IT_VRQRENDER, VR_RENDER_FLAG, 0, 4, {0, 720, 900, 1116}},
@@ -2388,6 +2394,8 @@ static void menu_input(uint32_t b, uint64_t now)
 #if G6_VR
     else if (id == IT_VRGPRESET)
         mvr_gpreset_apply(next);
+    else if (id == IT_VRQPRESET)
+        md_qssr_apply(g_ival, next);
 #endif
     else
     {

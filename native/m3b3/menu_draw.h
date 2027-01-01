@@ -35,7 +35,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.3.1-DEV.6" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
+#define MD_VERSION "V0.3.1-DEV.7" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -124,6 +124,7 @@ enum
     IT_VRPPRONE,
     IT_VRPHEAD,
     IT_VRPROFILE, /* FW 13.60 base PS5 */
+    IT_VRQPRESET,
     IT_VRQSET,
     IT_VRQFPS,
     IT_VRQGEN,
@@ -131,7 +132,7 @@ enum
     IT_VRQTARGET,
     IT_VR40FG,
     IT_VRQPICTURE,
-    IT_VRQQUALITY, IT_VRQMIP, IT_VRQEXPOSURE, IT_VRQDETAIL, IT_VRQEYE, IT_VRQJITTER, IT_VRQINPUT, IT_VRQHISTORY,
+    IT_VRQQUALITY, IT_VRQWORK, IT_VRQMASK, IT_VRQMIP, IT_VRQEXPOSURE, IT_VRQDETAIL, IT_VRQEYE, IT_VRQJITTER, IT_VRQINPUT, IT_VRQHISTORY,
     IT_VRPPSSR, /* PS5 Pro PSSR scale: 35 / 40 / 45 / 52 / 60 % */
     IT_VRPHAZE, /* the heat haze, live: /data/vivr/ps5-fg-vr-haze (menu.inc MVR_NUM; vr.inc vr_haze_poll) */
     IT_FLY,      /* fly like Superman (menu.inc fly_step / fly_tick): memory only, off at every start */
@@ -366,6 +367,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Lowers RT shadows, shadow maps and reflections; BVH\ntoo without PSSR. AUTO: on, off at QUALITY.", false, true},
     {"▦", "VR profile", VR_PROFILE_COUNT, {"STOCK", "60 FPS", "QSSR 30→60", "QSSR 40→60", "OTHER"},
      "", false, true},
+    {"▦", "QSSR preset", 3, {"PERFORMANCE", "BALANCED", "QUALITY", "CUSTOM"},
+     "720P/40, 900P/40 or 1116P/30. All use 1440P,\nBLEND 60 and Enhanced. Restart to apply."},
     {"▦", "QSSR settings", 0, {},
      "Game FPS, frame generation and both resolutions.\nClose and relaunch the game to apply changes.", false, false},
     {"▦", "Game FPS", 2, {"30", "40"},
@@ -379,9 +382,13 @@ static const md_item MD_IT[IT_COUNT] = {
     {"▦", "Stereo path", 3, {"4K", "1440P", "DIRECT", "OTHER"},
      "4K or 1440P intermediate. DIRECT generates each\neye from the real frames. Restart to apply.", false, true},
     {"◈", "QSSR picture", 0, {},
-     "Texture detail, exposure, sharpening and history.\n720P to 1440P only. Restart to apply."},
+     "Texture detail, exposure, sharpening and history.\nRestart to apply."},
     {"◈", "Reconstruction", 2, {"CONTROL", "ENHANCED", "OTHER"},
      "CONTROL restores the original path and ignores\nthe rows below. Both keep your resolutions.", false, true},
+    {"▦", "QSSR work size", 3, {"FULL", "1080P+", "INPUT", "OTHER"},
+     "FULL uses the original context. 1080P+ and INPUT\ntry smaller contexts. ENHANCED only.", false, true},
+    {"▦", "Mask frames", 2, {"BOTH", "GAME", "OTHER"},
+     "GAME skips QSSR when a mask first appears.\nBOTH preserves reconstruction. ENHANCED only.", false, true},
     {"▦", "Texture detail", 3, {"STOCK", "BALANCED", "AUTO", "OTHER"},
      "BALANCED requests finer textures. AUTO goes one\nlevel further and can make foliage shimmer.", false, true},
     {"☀", "QSSR exposure", 2, {"FIXED", "AUTO", "OTHER"},
@@ -392,8 +399,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Contrast sharpening after stereo projection.\nGLOBAL follows the regular headset setting.", false, true},
     {"▦", "Jitter", 2, {"ORIGINAL", "MATCH", "OTHER"},
      "MATCH converts the game's sample offset to the\nprojection used by its PSML renderer.", false, true},
-    {"▦", "Scene inputs", 3, {"LINEAR", "REVERSED", "NATIVE", "OTHER"},
-     "REVERSED keeps depth precision. NATIVE tests\ndirect game textures without staging planes.", false, true},
+    {"▦", "Scene inputs", 4, {"LINEAR", "REVERSED", "NATIVE", "HYBRID", "OTHER"},
+     "NATIVE uses game textures. HYBRID also clears\ninvalid motion. REVERSED stages all three.", false, true},
     {"▦", "Map history", 2, {"OFF", "ON", "OTHER"},
      "Refresh the game's map background when a\nmatching history surface is available.", false, true},
     {"▦", "Render resolution", 5, {"35%", "40%", "45%", "52%", "60%", "OTHER"},
@@ -580,6 +587,29 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
  * LSFG in SDR, LSFG's rows show with LSFG, "LSFG in HDR" in HDR only). While VR is on, the main page is the VR rows,
  * Tuning and Game patches: no Preset, Mode, generator, Sharpness or Color (the headset has its own pacing and
  * its own generator and picture; a preset's or Mode's 40 -> 120 is not for it) */
+// Derive the preset from the persisted rows. Keep independent tuning
+// (working size, inputs, sharpening etc.) when comparing resolutions.
+static inline int md_qssr_preset(const volatile int *v)
+{
+    if (v[IT_VRQGEN] != VR_GEN_BLEND || v[IT_VRQTARGET] != VR_TARGET_1440 ||
+        v[IT_VR40FG] != VR_FG_1440 || v[IT_VRQQUALITY] != 1)
+        return 3;
+    const int row = v[IT_VRQRENDER];
+    if (v[IT_VRPROFILE] == VR_QSSR_40)
+        return row == 0 || row == 1 ? 0 : row == 2 ? 1 : 3;
+    return v[IT_VRPROFILE] == VR_QSSR_60 && (row == 0 || row == 3) ? 2 : 3;
+}
+static inline void md_qssr_apply(volatile int *v, int preset)
+{
+    if (preset < 0 || preset >= 3)
+        return;
+    v[IT_VRPROFILE] = preset == 2 ? VR_QSSR_60 : VR_QSSR_40;
+    v[IT_VRQRENDER] = preset + 1;
+    v[IT_VRQTARGET] = VR_TARGET_1440;
+    v[IT_VRQGEN] = VR_GEN_BLEND;
+    v[IT_VR40FG] = VR_FG_1440;
+    v[IT_VRQQUALITY] = 1;
+}
 static void md_build_pages(const md_state &s)
 {
     /* off the headset, a VR build's main page opens on the VR switch (owner 2026-12-06, the first-install test: a new
@@ -642,22 +672,29 @@ static void md_build_pages(const md_state &s)
     int vgfx[MD_MAX_ITEMS], nvg = 0;
     const bool pssr = s.pro;
     const bool qssr = s.base_profile && !pssr;
-    const bool path = qssr && s.v[IT_VRQGEN] != VR_GEN_OFF &&
-                      (s.v[IT_VRQTARGET] == VR_TARGET_4K ||
-                       (s.v[IT_VRPROFILE] == VR_QSSR_40 && s.v[IT_VRQTARGET] == VR_TARGET_1440)) &&
-                      (s.v[IT_VRQRENDER] == 0 || s.v[IT_VRQRENDER] == 1);
+    const bool picture = qssr && (s.v[IT_VRQTARGET] == VR_TARGET_1440 ||
+                                  s.v[IT_VRQTARGET] == VR_TARGET_4K);
+    const bool path = picture && s.v[IT_VRQGEN] != VR_GEN_OFF;
     if (pssr)
         vgfx[nvg++] = IT_VRGPRESET;
     if (qssr)
+    {
+        vgfx[nvg++] = IT_VRQPRESET;
         vgfx[nvg++] = IT_VRQSET;
-    const bool picture = qssr && s.v[IT_VRQTARGET] == VR_TARGET_1440 &&
-                         (s.v[IT_VRQRENDER] == 1 || (!s.v[IT_VRQRENDER] && s.v[IT_VRPROFILE] == VR_QSSR_40));
-    int qrows[] = {IT_VRQFPS, IT_VRQGEN, IT_VRQRENDER, IT_VRQTARGET, 0, 0};
+    }
+    int qrows[MD_MAX_ITEMS] = {IT_VRQFPS, IT_VRQGEN, IT_VRQRENDER, IT_VRQTARGET};
     int qcount = 4;
     if (path)
         qrows[qcount++] = IT_VR40FG;
     if (picture)
+    {
         qrows[qcount++] = IT_VRQPICTURE;
+        if (s.v[IT_VRQQUALITY] == 1)
+        {
+            qrows[qcount++] = IT_VRQWORK;
+            qrows[qcount++] = IT_VRQMASK;
+        }
+    }
     md_page_set(MD_QSSR_PAGE, qrows, qssr ? qcount : 0, s);
     static const int pictureRows[] = {IT_VRQQUALITY, IT_VRQMIP, IT_VRQEXPOSURE, IT_VRQDETAIL,
                                       IT_VRQEYE, IT_VRQJITTER, IT_VRQINPUT, IT_VRQHISTORY};

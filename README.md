@@ -27,6 +27,15 @@ patch table to that build. The integrated Pro path still needs console testing.
  · [Install](#install) · [Prepare your QSSR module](docs/qssr.md#prepare-the-qssr-module)
  · [Settings](docs/SETTINGS.md) · [Hardware results](docs/qssr.md#dev4-tv-picture-and-presentation-cost)
 
+## Source build DEV.7
+
+On Base/Slim, **VR graphics → QSSR preset → Balanced** selects 900p → 1440p,
+40 game fps and BLEND 60. Performance retains the 720p input. Quality uses
+1116p at 30 game fps. The new [QSSR work size and input choices](docs/qssr.md#dev7-rendering-options)
+are experimental and require a restart. The published DEV.6 download below
+does not contain these changes. No PS5 timing or image-quality result is
+available for this source build.
+
 ## Start here
 
 **Base and Slim** automatically use QSSR. If the required module is missing,
@@ -382,7 +391,8 @@ With generation off, the headset deliberately reuses pairs between real frames.
 
 ### QSSR picture
 
-**Graphics → QSSR settings → QSSR picture** appears at **720P → 1440P**.
+In DEV.7, **Graphics → QSSR settings → QSSR picture** appears for 1440P and
+4K TEST. The published DEV.6 build shows it only for **720P → 1440P**.
 Start with **Reconstruction → ENHANCED**. Select **CONTROL** to compare the
 earlier QSSR path at the same resolution and frame rate. CONTROL ignores the other
 picture rows and preserves their saved values. Relaunch VI after changes.
@@ -393,8 +403,12 @@ picture rows and preserves their saved values. Relaunch VI after changes.
 | QSSR exposure | AUTO | Try FIXED to compare changes between dark and bright scenes. |
 | Scene sharpness / Eye sharpness | 15% / 50% | Reduce one at a time if edges look harsh. These values are starting points. |
 | Jitter | MATCH | Matches the game's projection. ORIGINAL restores the previous sample direction. |
-| Scene inputs | REVERSED | Preserves depth precision. NATIVE skips staging and saves memory, but needs more pacing tests. |
+| Scene inputs | REVERSED | Preserves depth precision. DEV.7 adds HYBRID to stage only cleaned motion. NATIVE skips all three staging planes. |
 | Map history | ON | Refreshes the background when the game provides a matching surface. |
+
+In DEV.7, start with **QSSR work size → FULL** and **Mask frames → BOTH** on
+the QSSR settings page. Both settings require Enhanced. Test 1080P+ and INPUT
+separately before changing scene inputs.
 
 **QSSR target** changes the reconstructed scene before effects and HUD. **Stereo path**
 changes how generated views are prepared for each eye. Leave both at **1440P** to start.
