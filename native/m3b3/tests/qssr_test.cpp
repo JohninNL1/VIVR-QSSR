@@ -144,7 +144,7 @@ int main(int argc, char **argv)
         {
             assert(vi_identify(v, 0x400000, window_reader) == v);
             assert(vi_version(vi_build_name(v)) == v);
-            assert(vi_has_vr_profile(v) == (v == VI_002));
+            assert(vi_has_vr_profile(v));
         }
     }
     assert(!vi_title("PPSA385000", 10) && !vi_title("PPSA29660", 9));

@@ -2,6 +2,7 @@
  * (build.sh checks it is the mvfg one). Its lines also go to the loader log (M3B3C_LOG), marked "module:", and its
  * return value is its verdict (0 ok, 1 stopped before the call, 4 module_start failed, 5 no marker, 6 never returned). */
 #include <stdint.h>
+#define VI_ADDR_SHARED /* vi_addr.h: ps5fg.c knows which game version this is */
 #define M3B3C_LOG one_log_module  /* ps5fg.c */
 #define M3B3C_CAVE one_cave_thread /* ps5fg.c (cave.inc): the threadblob's place, around other mods (v0.6) */
 uintptr_t one_cave_thread(int pid, uintptr_t base);

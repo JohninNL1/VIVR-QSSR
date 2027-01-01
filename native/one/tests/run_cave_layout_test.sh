@@ -7,4 +7,5 @@ CC=${CC:-cc}
 B=$(mktemp -d); trap 'rm -rf "$B"' EXIT
 "$CC" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -o "$B/cave_layout_test" \
   "$HERE/cave_layout_test.c"
-"$B/cave_layout_test"
+"$B/cave_layout_test" 01.002.001
+"$B/cave_layout_test" 01.003.001

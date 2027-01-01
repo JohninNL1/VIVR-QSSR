@@ -22,8 +22,8 @@
 
 /* needs mv_ld / mv_plausible / mv_desc_size (mvview.inc, above) and sceKernelQueryMemoryProtection (dcbprobe.inc) */
 
-#define HZ_HAZE_IN (GAME_BASE + 0xbf0dc80ull)         /* the second HeatHaze target's object (pass 2's distortion input) */
-#define HZ_IN_RESET (GAME_BASE + 0xe3bdd41ull)        /* byte: 1 while 0x852fa50 runs a reset (vr.inc VR_IN_RESET) */
+#define HZ_HAZE_IN (GAME_BASE + VI_A(0xbf0dc80ull, 0xbe6ab00ull))         /* the second HeatHaze target's object (pass 2's distortion input) */
+#define HZ_IN_RESET (GAME_BASE + VI_A(0xe3bdd41ull, 0xe2da3c1ull))        /* byte: 1 while 0x852fa50 runs a reset (vr.inc VR_IN_RESET) */
 #define HZ_MAX (8ull << 20)                           /* a sanity cap: the target is ~480x270, far under this */
 
 static volatile bool g_hz_off = false;    /* worker (hz_poll): the ps5-fg-haze-reset-off switch - zeroing disabled */

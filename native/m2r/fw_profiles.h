@@ -86,14 +86,17 @@ static const struct fw_profile FW_1360_NATIVE = {0x13600000u, "13.60 (the game's
 /* the eboot's process param (segment 0x61000001 at 0xa3ed980, "ORBI") holds the SDK version the eboot was built for at
  * +0x10. The stock eboot says 0x0700003810590001 (klog "SDK version: PS4:10590001 PPR:07000038"); a "5.xx+" backport
  * lowers it so older firmwares load the game (the 13.60 row's backport says 0x0500003309590001, "PPR:05000033"). */
-#define FW_SDK_VA 0xa3ed990u
+#define FW_SDK_VA VI_A(0xa3ed990u, 0xa349b00u)
 #define FW_SDK_STOCK UINT64_C(0x0700003810590001)
+/* the game's own eboot, not a backport's? 01.003.001: its stock word is not known (the eboot read 2027-01-01 was a
+ * backport's, 0x0400003109040001), so 7.00 or later counts, as 01.002.001's own says - a backport is made to run below */
+#define FW_SDK_IS_STOCK(sdk) VI_A((sdk) == FW_SDK_STOCK, (sdk) >> 56 >= 7u)
 /* the profile for this launch: the firmware's row, or on 13.60 the native one when the eboot is the stock one (sdk_ok:
  * the process param was read) and the build is for a Pro (a base PS5's 13.60 recipe is the row + the GPU memory
  * patch). Anything unexpected keeps the row. */
 static inline const struct fw_profile *fw_profile_for_game(const struct fw_profile *row, int sdk_ok, uint64_t sdk,
                                                            int pro_build) {
-    if (row && row->fw == 0x13600000u && sdk_ok && sdk == FW_SDK_STOCK && pro_build)
+    if (row && row->fw == 0x13600000u && sdk_ok && FW_SDK_IS_STOCK(sdk) && pro_build)
         return &FW_1360_NATIVE;
     return row;
 }

@@ -15,10 +15,10 @@
 #define HOTAS_LOG_FLAG VIVR_DIR "ps5-fg-hotas"
 #define HOTAS_LOG VIVR_DIR "ps5-hotas.txt"
 #define HOTAS_READ_US 4000u
-#define HOTAS_VA_VEHICLE 0xdcebce0ull /* the local player's vehicle (Kuroosh's vice-mod-menu-ps5 LocalPlayerVeh) */
-/* the vehicle classes (their vtable, + GAME_BASE; the VR log's vehicle: lines, console 2026-12-11) */
-static const uint64_t HOTAS_VT_HELI[] = {0xa38e638ull /* the Sea Sparrow */};
-static const uint64_t HOTAS_VT_PLANE[] = {0xa38eaf8ull /* the Duster */};
+#define HOTAS_VA_VEHICLE VI_A(0xdcebce0ull, 0xdc08030ull) /* the local player's vehicle (Kuroosh's vice-mod-menu-ps5 LocalPlayerVeh) */
+/* the vehicle classes (their vtable, + GAME_BASE: 01.002.001's, 01.003.001's; the VR log's vehicle: lines, console 2026-12-11) */
+static const uint64_t HOTAS_VT_HELI[][2] = {{0xa38e638ull, 0xa2ea728ull} /* the Sea Sparrow */};
+static const uint64_t HOTAS_VT_PLANE[][2] = {{0xa38eaf8ull, 0xa2eabe8ull} /* the Duster */};
 extern "C" int32_t scePadOpen(int32_t user, int32_t type, int32_t index, const void *param);
 extern "C" int32_t scePadGetHandle(int32_t user, int32_t type, int32_t index);
 extern "C" int32_t scePadClose(int32_t handle);
@@ -355,11 +355,11 @@ static int hotas_kind(uint64_t veh)
     if (veh < 0x100000000ull || veh >= 0x80000000000ull)
         return 0;
     const uint64_t vt = *(volatile uint64_t *)(uintptr_t)veh - GAME_BASE;
-    for (uint64_t c : HOTAS_VT_HELI)
-        if (vt == c)
+    for (const auto &c : HOTAS_VT_HELI)
+        if (vt == c[VI_IS_003])
             return 1;
-    for (uint64_t c : HOTAS_VT_PLANE)
-        if (vt == c)
+    for (const auto &c : HOTAS_VT_PLANE)
+        if (vt == c[VI_IS_003])
             return 2;
     return 0;
 }

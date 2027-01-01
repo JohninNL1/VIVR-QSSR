@@ -17,7 +17,7 @@ static int g_fail;
         }                                                                                                              \
     } while (0)
 
-static uint8_t area[CL_HI - CL_LO];
+static uint8_t area[CL_LEN];
 #define REGHOOK_LEN 3877u
 #define THREAD_LEN 2068u
 #define STUBS_LEN 53u
@@ -28,9 +28,9 @@ static void fill(uint32_t va, uint32_t len, uint8_t v) {
             area[x - CL_LO] = v;
 }
 static void pieces(struct cl_piece *p) {
-    p[0] = (struct cl_piece){"reghook", 0x8f6a000u, REGHOOK_LEN, 0};
-    p[1] = (struct cl_piece){"threadblob", 0x8f6b000u, THREAD_LEN, 0};
-    p[2] = (struct cl_piece){"stubs", 0x8f6af80u, STUBS_LEN, 0};
+    p[0] = (struct cl_piece){"reghook", VI_PAD(0x8f6a000u), REGHOOK_LEN, 0};
+    p[1] = (struct cl_piece){"threadblob", VI_PAD(0x8f6b000u), THREAD_LEN, 0};
+    p[2] = (struct cl_piece){"stubs", VI_PAD(0x8f6af80u), STUBS_LEN, 0};
 }
 static int overlaps(uint32_t a, uint32_t al, uint32_t b, uint32_t bl) { return a < b + bl && b < a + al; }
 /* every piece inside the area, clear of the others, clear of [va, va+len) by the margin */
@@ -46,11 +46,13 @@ static void check_clear(const struct cl_piece *p, uint32_t va, uint32_t len, con
 /* VI-Patch's five pieces with their bytes (non-zero, with a zero-data tail in the Weather fix) */
 static void vipatch_all(void) {
     for (size_t k = 0; k < CL_NKNOWN; k++)
-        fill(CL_KNOWN[k].va, CL_KNOWN[k].len, 0x90);
-    fill(0x8f6a400u + 440u, 506u - 440u, 0); /* its data at the end reads zero until the game writes it */
+        fill(CL_KNOWN_VA(k), CL_KNOWN[k].len, 0x90);
+    fill(VI_PAD(0x8f6a400u) + 440u, 506u - 440u, 0); /* its data at the end reads zero until the game writes it */
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    g_vi_003 = argc > 1 && strcmp(argv[1], "01.003.001") == 0; /* vi_addr.h: every address below follows it */
+    printf("the game: %s\n", g_vi_003 ? "01.003.001" : "01.002.001");
     struct cl_piece p[3];
     struct cl_range extra[CL_MAX_EXTRA];
     const char *who[CL_NKNOWN];
@@ -60,20 +62,20 @@ int main(void) {
     pieces(p);
     CHECK(cl_pad_byte(area) == 0, "fresh padding is zero");
     CHECK(cl_place(area, 0, extra, 0, p, 3) < 0, "fresh: all placed");
-    CHECK(p[0].va == 0x8f6a000u && p[1].va == 0x8f6b000u && p[2].va == 0x8f6af80u, "fresh: usual places %#x %#x %#x",
+    CHECK(p[0].va == VI_PAD(0x8f6a000u) && p[1].va == VI_PAD(0x8f6b000u) && p[2].va == VI_PAD(0x8f6af80u), "fresh: usual places %#x %#x %#x",
           p[0].va, p[1].va, p[2].va);
 
     /* 2. Blossy's 13.60 Pro: the Weather fix baked in at 0x8f6a400..0x8f6a5b8 - the launch hook moves, the rest stays */
     memset(area, 0, sizeof(area));
-    fill(0x8f6a400u, 440u, 0x48);
+    fill(VI_PAD(0x8f6a400u), 440u, 0x48);
     int nk = cl_known_present(area, 0, extra, (int)CL_NKNOWN, who);
-    CHECK(nk == 1 && extra[0].va == 0x8f6a400u && extra[0].len == 506u, "the Weather fix is known (%d)", nk);
+    CHECK(nk == 1 && extra[0].va == VI_PAD(0x8f6a400u) && extra[0].len == 506u, "the Weather fix is known (%d)", nk);
     pieces(p);
     CHECK(cl_place(area, 0, extra, nk, p, 3) < 0, "Weather fix: all placed");
-    CHECK(p[0].va != 0x8f6a000u && (p[0].va % CL_ALIGN) == 0, "the launch hook moved to an aligned place (%#x)",
+    CHECK(p[0].va != VI_PAD(0x8f6a000u) && (p[0].va % CL_ALIGN) == 0, "the launch hook moved to an aligned place (%#x)",
           p[0].va);
-    CHECK(p[1].va == 0x8f6b000u && p[2].va == 0x8f6af80u, "loader and counters stay (%#x %#x)", p[1].va, p[2].va);
-    check_clear(p, 0x8f6a400u, 506u, "the Weather fix");
+    CHECK(p[1].va == VI_PAD(0x8f6b000u) && p[2].va == VI_PAD(0x8f6af80u), "loader and counters stay (%#x %#x)", p[1].va, p[2].va);
+    check_clear(p, VI_PAD(0x8f6a400u), 506u, "the Weather fix");
 
     /* 3. every VI-Patch piece (its zero tail included through the known table), no XML: still room */
     memset(area, 0, sizeof(area));
@@ -83,12 +85,12 @@ int main(void) {
     pieces(p);
     CHECK(cl_place(area, 0, extra, nk, p, 3) < 0, "all VI-Patch: all placed");
     for (size_t k = 0; k < CL_NKNOWN; k++)
-        check_clear(p, CL_KNOWN[k].va, CL_KNOWN[k].len, CL_KNOWN[k].who);
+        check_clear(p, CL_KNOWN_VA(k), CL_KNOWN[k].len, CL_KNOWN[k].who);
 
     /* 4. the same plus the owner's community XML code patches below the cave, all on: written ranges given as extra */
     {
-        static const struct cl_range xml[] = {{0x8f692e0u, 156u}, {0x8f69380u, 126u}, {0x8f69580u, 378u},
-                                              {0x8f69700u, 233u}, {0x8f69800u, 893u}, {0x8f69b80u, 1127u}};
+        const struct cl_range xml[] = {{VI_PAD(0x8f692e0u), 156u}, {VI_PAD(0x8f69380u), 126u}, {VI_PAD(0x8f69580u), 378u},
+                                              {VI_PAD(0x8f69700u), 233u}, {VI_PAD(0x8f69800u), 893u}, {VI_PAD(0x8f69b80u), 1127u}};
         for (size_t i = 0; i < sizeof(xml) / sizeof(xml[0]); i++) {
             fill(xml[i].va, xml[i].len, 0x55);
             extra[nk + (int)i] = xml[i];
@@ -97,7 +99,7 @@ int main(void) {
         const int bad = cl_place(area, 0, extra, nk + 6, p, 3);
         /* free stretches left: ~416 B, ~4640 B (between the Weather fix and Unlock hidden settings) and ~1688 B - the
          * launch hook (3877 B) takes the big one, and the module loader (2068 B) fits nowhere: told, not forced */
-        CHECK(bad == 1 && p[1].va == 0 && p[0].va >= 0x8f6a600u, "all VI-Patch + all XML code: no room for the module "
+        CHECK(bad == 1 && p[1].va == 0 && p[0].va >= VI_PAD(0x8f6a600u), "all VI-Patch + all XML code: no room for the module "
               "loader (bad %d, launch hook at %#x)", bad, p[0].va);
     }
 
@@ -112,12 +114,12 @@ int main(void) {
     memset(area, 0xcc, sizeof(area));
     pieces(p);
     CHECK(cl_pad_byte(area) == 0xcc, "0xcc padding found");
-    CHECK(cl_place(area, 0xcc, extra, 0, p, 3) < 0 && p[0].va == 0x8f6a000u, "0xcc padding: usual places");
+    CHECK(cl_place(area, 0xcc, extra, 0, p, 3) < 0 && p[0].va == VI_PAD(0x8f6a000u), "0xcc padding: usual places");
 
     /* 7. zero data inside a written XML entry: kept clear through its line range, not just its non-zero bytes */
     memset(area, 0, sizeof(area));
-    fill(0x8f6a000u, 16u, 0x11); /* an entry at the usual place of the launch hook: 16 code bytes ... */
-    struct cl_range one = {0x8f6a000u, 400u}; /* ... and a 384-byte zero table after them, all one line */
+    fill(VI_PAD(0x8f6a000u), 16u, 0x11); /* an entry at the usual place of the launch hook: 16 code bytes ... */
+    struct cl_range one = {VI_PAD(0x8f6a000u), 400u}; /* ... and a 384-byte zero table after them, all one line */
     pieces(p);
     CHECK(cl_place(area, 0, &one, 1, p, 3) < 0, "XML with zero data: all placed");
     check_clear(p, one.va, one.len, "the XML entry's whole line");

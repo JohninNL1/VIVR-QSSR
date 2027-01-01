@@ -231,6 +231,9 @@ cp "$M3/module.map" /tmp/g6-module.map
 # 5. the shared struct, so lsfg_test.cpp can read the allocator function pointers
 cp "$M2/alloc_shared.h" /tmp/lsfg-src/alloc_shared.h
 # 5b. the m2r reghook's struct (our registered buffers, the game's buffers): the real header, never a copy
-cp "$NATIVE/m2r/reg_shared.h" /tmp/reg_shared.h
+# (its include of ../vi_addr.h, the addresses of both game versions, points at the staged one)
+cp "$NATIVE/vi_addr.h" /tmp/vi_addr.h
+sed 's#"\.\./vi_addr\.h"#"vi_addr.h"#' "$NATIVE/m2r/reg_shared.h" > /tmp/reg_shared.h
+grep -q '"vi_addr.h"' /tmp/reg_shared.h || { echo "setup.sh: reg_shared.h's include of vi_addr.h not found"; exit 1; }
 
 echo "setup.sh: staged LSFG src + vkloader + module files under /tmp (G6_ZEROCOPY=$G6_ZEROCOPY)"

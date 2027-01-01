@@ -8,24 +8,31 @@ Play GTA VI in stereo on PS VR2 with head tracking, eye-tracked foveated renderi
 eye images and an in-headset menu. This fork of [VIVR](https://github.com/thenayr/vivr)
 targets **PS5, PS5 Slim and PS5 Pro on firmware 13.60**.
 
-> **DEV.7 is an experimental prerelease.** One launcher selects QSSR on Base/Slim
+> **DEV.8 is an experimental prerelease.** One launcher selects QSSR on Base/Slim
 > and PSSR on Pro. The combined build has passed offline checks. Console testing
 > is pending. The performance results below come from earlier Base builds.
 
 | Executable | PPSA01547 | PPSA38500 |
 | --- | --- | --- |
 | 01.002.001 | VR profile included, hardware verification pending | VR profile included, earlier Base build tested |
-| 01.003.001 | Recognized, 2D only | Recognized, 2D only |
+| 01.003.001 | VR profile included since DEV.8, no console test yet | VR profile included since DEV.8, no console test yet |
 | Unknown or conflicting signature | Left untouched | Left untouched |
 
 The launcher checks the running executable independently of the title ID.
-The 01.003.001 signatures identify the release. They do not verify its VR
-camera, motion capture or frame generation. Never apply the 01.002.001
-patch table to that build. The integrated Pro path still needs console testing.
+01.003.001 has its own addresses and patch table. Phone mode and the FM radio mod
+stay off on that version. [Details and test steps](docs/vi-01.003.001.md).
+The integrated Pro path still needs console testing.
 
-**[Download v0.3.1-dev.7 (prerelease)](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.7)**
+**[Download v0.3.1-dev.8 (prerelease)](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.8)**
  · [Install](#install) · [Prepare your QSSR module](docs/qssr.md#prepare-the-qssr-module)
  · [Settings](docs/SETTINGS.md) · [Hardware results](docs/qssr.md#dev4-tv-picture-and-presentation-cost)
+
+## What changed in DEV.8
+
+**VI 01.003.001 now starts in VR.** The same launcher serves 01.002.001 and 01.003.001.
+All 58 game patches are included for both. The new version passed offline checks
+against its decrypted executable. It has not run on a console yet. Please report
+results with the files listed under [Logs](#logs).
 
 ## What changed in DEV.7
 
@@ -33,12 +40,12 @@ On Base/Slim, **VR graphics → QSSR preset → Balanced** selects 900p → 1440
 40 game fps and BLEND 60. Performance retains the 720p input. Quality uses
 1116p at 30 game fps. The new [QSSR work size and input choices](docs/qssr.md#dev7-rendering-options)
 are experimental and require a restart. No PS5 timing or image-quality result is
-available for this prerelease.
+available for these settings.
 
 ## Start here
 
 **Base and Slim** automatically use QSSR. If the required module is missing,
-DEV.7 skips VIVR before patching VI. The game remains available in 2D.
+DEV.8 skips VIVR before patching VI. The game remains available in 2D.
 There is no automatic TAA VR mode.
 
 **PS5 Pro uses PSSR only.** The default scale is 45%, with 30 game fps and
@@ -64,7 +71,7 @@ VIVR targets 60 stereo pairs per second on the headset's 120 Hz display.
 
 ## Current status
 
-DEV.7 checks the console and game version before applying patches. The table
+DEV.8 checks the console and game version before applying patches. The table
 below covers the earlier Base PS5 measurements on PPSA38500 v01.002.001.
 
 | Feature | Base PS5 results in v0.3.1-dev.4 |
@@ -186,26 +193,26 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Requirements
 
-- **Firmware 13.60.** DEV.7 selects the renderer from the game’s memory budget. Other firmware is unsupported.
+- **Firmware 13.60.** DEV.8 selects the renderer from the game’s memory budget. Other firmware is unsupported.
 - **A jailbreak with kstuff**, and an ELF loader (elfldr on port 9021, or a payload manager).
-- **VI 01.002.001** with its own executable. DEV.7 recognizes PPSA01547 and PPSA38500.
+- **VI 01.002.001 or 01.003.001** with its own executable. Both PPSA01547 and PPSA38500 are recognized.
 - **A PS VR2**, connected by USB and set up, for VR.
 - Optional: a PS4 / PS5 **flight stick** or a **Logitech G29** steering wheel.
 
 ## Install
 
 Close VI and download the files below from the
-[v0.3.1-dev.7 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.7).
+[v0.3.1-dev.8 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.8).
 Check both ELF files against the checksums before sending them to your console.
 
 | File | When to use it |
 | --- | --- |
-| [vr-enable.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.7/vr-enable.elf) | Once to register VI for PS VR2, or again if a database refresh removes registration. |
-| [ps5-vi-vr-auto.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.7/ps5-vi-vr-auto.elf) | Once per console boot, manually or through your payload manager’s autoload. |
-| [SHA256SUMS](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.7/SHA256SUMS) | Check the two downloads on your computer. |
+| [vr-enable.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.8/vr-enable.elf) | Once to register VI for PS VR2, or again if a database refresh removes registration. |
+| [ps5-vi-vr-auto.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.8/ps5-vi-vr-auto.elf) | Once per console boot, manually or through your payload manager’s autoload. |
+| [SHA256SUMS](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.8/SHA256SUMS) | Check the two downloads on your computer. |
 
 1. **Base and Slim only.** On Pro, skip to step 2. Download the
-   [DEV.7 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.7.zip) and follow the
+   [DEV.8 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.8.zip) and follow the
    [module preparation guide](docs/qssr.md#prepare-the-qssr-module). Copy your verified VI
    package to `/data/vivr/libScePsmlMfsr2b.prx` on the PS5. The release excludes this file.
    A standalone Longshot package needs conversion for VI. Without the module,
@@ -220,9 +227,9 @@ Check both ELF files against the checksums before sending them to your console.
 
 ### Upgrade
 
-On Base/Slim, keep your working VI package from v0.3.0 through v0.3.1-dev.4. If you have the older
+On Base/Slim, keep your working VI package from v0.3.0 through v0.3.1-dev.7. If you have the older
 alpha.1 or Longshot module, [prepare the VI package](docs/qssr.md#prepare-the-qssr-module)
-before using it. The DEV.7 helper accepts compatible ELF and plaintext FSELF
+before using it. The DEV.8 helper accepts compatible ELF and plaintext FSELF
 inputs, checks all eight exports and creates a separate VI copy. Use trusted sources only.
 [See which inputs were checked offline](docs/qssr.md#dev5-offline-compatibility-results).
 
@@ -241,7 +248,7 @@ leave that launch without VR. Never replace a payload during gameplay.
 - **In the headset**, hold the touchpad for 0.6 seconds. Open **VR settings** and
   check the first row. **Waiting for QSSR** means no GPU result has been confirmed yet.
   **QSSR active** includes the actual input and target. On Pro the PSSR status shows its scale.
-  DEV.7 reports a renderer startup failure on the TV, including the error code when available.
+  DEV.8 reports a renderer startup failure on the TV, including the error code when available.
   Close VI and check the worker log. A late failure cannot undo launch patches until you exit.
 - **On the console**, `/data/vivr/ps5-fg-loader.txt` should show `launch: VR`.
   On Base/Slim, look for increasing `QSSR: GPU completed` counts in `/data/vivr/ps5-worker.txt`.
@@ -455,7 +462,7 @@ show a large reduction in presentation-thread work but no consistent game fps ga
   HDR on the picture is softer and costs more GPU time. For dark scenes raise the game's brightness or VR picture >
   Dark-area lift.
 - **Switch the headset on before starting the game.** If VI started in 2D, close it and relaunch
-  with PS VR2 connected. DEV.7 selects the VR renderer at launch.
+  with PS VR2 connected. DEV.8 selects the VR renderer at launch.
 - **Leave external frame-rate patches off in VR**. The QSSR 40 fps setting manages its own 40 FPS timing. Pro PSSR normally holds the game
   at an even 30 fps.
 - **Turn the PS Patch System's resolution entries off.** They overwrite VIVR's render resolution.
@@ -515,7 +522,7 @@ Check [REAL and PAIRS](#how-to-read-40-real-and-60-pairs) in the headset menu. I
 
 - **The headset shows the game as a flat screen and the menu never opens.** That is the PS VR2's cinematic mode: VIVR
   did not start. Look for a VIVR notification at launch; it says why. Check the game version (on the home screen,
-  the game > Options > Information): VR requires **01.002.001**. Check the firmware (13.60), and that
+  the game > Options > Information): VR requires **01.002.001**, or **01.003.001** since DEV.8. Check the firmware (13.60), and that
   `ps5-vi-vr-auto.elf` said *VIVR is running* before you started the game. Then send `ps5-fg-loader.txt`,
   **`ps5-fg-loader-prev.txt`** and `ps5-fg-auto.txt` (see [Logs](#logs)): once the game closes, the launcher arms
   again and moves the session's report to `ps5-fg-loader-prev.txt`.
@@ -619,6 +626,9 @@ VIVR builds on, and took references from, these projects and people:
   addresses.
 - **[voidgrain/vice-suite](https://github.com/voidgrain/vice-suite)** — the engine calls behind Fly like Superman.
 - **Leonida Menu** — a reference for the game's vehicle controls.
+- **01.003.001 addresses:** [FGNG](https://github.com/Swordpdf/ps5-fgng) 1.0.1 (GPL-3.0),
+  [Leonida Enhanced Edition](https://github.com/lowbit/leonida-enhanced-edition) 3.4.0 (GPL-3.0), VI.QSSR, OpenLeonidaMenu,
+  the ps5-mvfg 0.9 port and [rawaim](https://github.com/soldsawn/ps5-gta6-rawaim).
 - **[shadPS4](https://github.com/shadps4-emu/shadPS4)** — the PS4 / PS5 pad data structures for the wheel and flight
   stick.
 - **[diegobarbosaa/OmniPad-PS5](https://github.com/diegobarbosaa/OmniPad-PS5)** — talking to USB devices on 13.60, used

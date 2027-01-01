@@ -31,12 +31,12 @@
  * ---- */
 #include <sys/socket.h>
 #include <netinet/in.h>
-#define VIB_GOT (GAME_BASE + 0xa3ea7a8ull)  /* scePadSetVibration */
-#define TRIG_GOT (GAME_BASE + 0xa3ea7a0ull) /* scePadSetTriggerEffect */
+#define VIB_GOT (GAME_BASE + VI_A(0xa3ea7a8ull, 0xa3468a0ull))  /* scePadSetVibration */
+#define TRIG_GOT (GAME_BASE + VI_A(0xa3ea7a0ull, 0xa346898ull)) /* scePadSetTriggerEffect */
 #define VIB_LOG_FLAG VIVR_DIR "ps5-fg-vib-log"
 #define VIB_LOG VIVR_DIR "ps5-vib.txt"
 #define VIB_RING 1024
-#define AO2_GOT_SETATTR (GAME_BASE + 0xa3ea540ull) /* sceAudioOut2PortSetAttributes */
+#define AO2_GOT_SETATTR (GAME_BASE + VI_A(0xa3ea540ull, 0xa346630ull)) /* sceAudioOut2PortSetAttributes */
 #define AO_SLOTS 4
 #define VIB_HAP_PORT 47291 /* the launcher's (native/auto/wheel_usb.inc WUSB_HAP_PORT) */
 typedef int32_t (*vib_fn)(int32_t handle, const void *param);
@@ -264,10 +264,10 @@ static void vib_install(void)
     const uint64_t v = *(volatile uint64_t *)(uintptr_t)VIB_GOT, t = *(volatile uint64_t *)(uintptr_t)TRIG_GOT;
     const uint64_t page = VIB_GOT & ~0x3fffull; /* TRIG_GOT and AO2_GOT_SETATTR share it */
     const uint64_t cur = *(volatile uint64_t *)(uintptr_t)AO2_GOT_SETATTR;
-    const bool v_ok = logging && v && !(v >= GAME_BASE && v < GAME_BASE + 0xe7c8000ull);
-    const bool t_ok = logging && t && !(t >= GAME_BASE && t < GAME_BASE + 0xe7c8000ull);
+    const bool v_ok = logging && v && !(v >= GAME_BASE && v < GAME_BASE + VI_VA_EBOOT_END);
+    const bool t_ok = logging && t && !(t >= GAME_BASE && t < GAME_BASE + VI_VA_EBOOT_END);
     const bool a_ok =
-        (AO2_GOT_SETATTR & ~0x3fffull) == page && cur && !(cur >= GAME_BASE && cur < GAME_BASE + 0xe7c8000ull);
+        (AO2_GOT_SETATTR & ~0x3fffull) == page && cur && !(cur >= GAME_BASE && cur < GAME_BASE + VI_VA_EBOOT_END);
     if (!v_ok && !t_ok && !a_ok)
     {
         g_vib_hook_rc = 1;

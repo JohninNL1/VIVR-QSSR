@@ -36,7 +36,7 @@
 #include "menu_draw.h"
 #define G6_HAS_MENU 1 /* lsfg_test.cpp: give the menu its memory at bring-up */
 
-#define MENU_PAD_GOT (GAME_BASE + 0xa3ea780ull) /* scePadReadState */
+#define MENU_PAD_GOT (GAME_BASE + VI_A(0xa3ea780ull, 0xa346878ull)) /* scePadReadState */
 #define MB_OPTIONS 0x8u
 #define MB_UP 0x10u
 #define MB_RIGHT 0x20u
@@ -1366,14 +1366,14 @@ static void menu_hz_bringup(int32_t handle)
  * released. Addresses (eboot offsets, + GAME_BASE) from Kuroosh's vice-mod-menu-ps5 (include/offsets.hpp, src/
  * cheats.cpp); checked here 2026-12-10: the five functions' prologues in the 01.002.001 eboot, the cheat table live.
  * The hashes: MurmurHash3 x64-128 of the lower-case model name, seed 0, its low 64 bits (computed for this list) ---- */
-#define SPAWN_VA_VEHICLE 0x5378380ull
-#define SPAWN_VA_REQUEST 0x1908520ull
-#define SPAWN_VA_READY_A 0x693730ull
-#define SPAWN_VA_READY_B 0x685df0ull
-#define SPAWN_VA_RELEASE 0x6b9da0ull
-#define SPAWN_VA_CTX 0xcc64b30ull
-#define SPAWN_VA_ARCHETYPES 0xe561800ull
-#define SPAWN_VA_LAST_CHEAT 0xa753e4cull
+#define SPAWN_VA_VEHICLE VI_A(0x5378380ull, 0x52565b0ull)
+#define SPAWN_VA_REQUEST VI_A(0x1908520ull, 0x1e9b2e0ull)
+#define SPAWN_VA_READY_A VI_A(0x693730ull, 0x613c50ull)
+#define SPAWN_VA_READY_B VI_A(0x685df0ull, 0x625110ull)
+#define SPAWN_VA_RELEASE VI_A(0x6b9da0ull, 0x1c70fa0ull)
+#define SPAWN_VA_CTX VI_A(0xcc64b30ull, 0xcb801f0ull)
+#define SPAWN_VA_ARCHETYPES VI_A(0xe561800ull, 0xe47df00ull)
+#define SPAWN_VA_LAST_CHEAT VI_A(0xa753e4cull, 0xa6affccull)
 /* MD_IT[IT_SPAWNHELI / IT_SPAWNPLANE / IT_SPAWNCAR / IT_SPAWNBIKE].vals, in their order */
 static const uint64_t SPAWN_HELI[9] = {
     0x7261f9eaa39b720eull /* maverick */,  0x964e35f77d2e6f77ull /* buzzard */,     0x82db2b6c2c21a79aull /* swift */,
@@ -1494,21 +1494,21 @@ static void spawn_step(uint64_t now)
  * save a landing (owner 2026-12-04: "it still seems to kill me no matter how slowly i touch down"): the fly keeps
  * the game's fall state going, and the game judges a landing by the fall's height [inference, as GTA V], not its
  * speed. Off: gravity again ---- */
-#define FLY_VA_PLAYER 0xdcdbcb0ull
-#define FLY_VA_VEHICLE 0xdcebce0ull /* vice-mod-menu-ps5 LocalPlayerVeh */
-#define FLY_VA_CAMERA 0xd826970ull /* the camera frame: +0x10 its forward row */
-#define FLY_VA_TIME_MS 0xe799610ull /* game time, ms (vr.inc VR_CAM_TIME_MS) */
-#define FLY_VA_TICK_SLOT 0xe7c5fa0ull /* the .bss qword the script tick's stub calls through (make_xml.py TICK_SLOT) */
-static_assert(FLY_VA_TICK_SLOT >= 0xe7c55d8ull && FLY_VA_TICK_SLOT + 8u <= 0xe7c5facull,
+#define FLY_VA_PLAYER VI_A(0xdcdbcb0ull, 0xdbf8000ull)
+#define FLY_VA_VEHICLE VI_A(0xdcebce0ull, 0xdc08030ull) /* vice-mod-menu-ps5 LocalPlayerVeh */
+#define FLY_VA_CAMERA VI_A(0xd826970ull, 0xd7427b0ull) /* the camera frame: +0x10 its forward row */
+#define FLY_VA_TIME_MS VI_A(0xe799610ull, 0xe6b5d30ull) /* game time, ms (vr.inc VR_CAM_TIME_MS) */
+#define FLY_VA_TICK_SLOT VI_TAIL((uint64_t)VI_TAIL_FIRST) /* the .bss qword the script tick's stub calls through (make_xml.py TICK_SLOT) */
+static_assert(VI_TAIL_FIRST == 0xe7c5fa0u && VI_TAIL_FIRST + 8u <= 0xe7c5facu,
               "the free .bss after mvview.inc's mv_pub, below vr.inc VR_VA_HAZE_OFF");
-#define FLY_VA_SET_VELOCITY 0x6b61490ull /* SET_ENTITY_VELOCITY's handler (gta6-dump natives.json) */
-#define FLY_VA_SET_PED_FLAG 0x6c3ee80ull /* SET_PED_CONFIG_FLAG's */
-#define FLY_VA_SET_INVINCIBLE 0x6b63a70ull /* SET_ENTITY_INVINCIBLE's: the entity, a BOOL at +0x10 (its handler) */
+#define FLY_VA_SET_VELOCITY VI_A(0x6b61490ull, 0x6a82dd0ull) /* SET_ENTITY_VELOCITY's handler (gta6-dump natives.json) */
+#define FLY_VA_SET_PED_FLAG VI_A(0x6c3ee80ull, 0x6b5be00ull) /* SET_PED_CONFIG_FLAG's */
+#define FLY_VA_SET_INVINCIBLE VI_A(0x6b63a70ull, 0x6a85440ull) /* SET_ENTITY_INVINCIBLE's: the entity, a BOOL at +0x10 (its handler) */
 #define FLY_FLAG_NO_FALL 0x419u
-#define FLY_VA_FREEZE 0x6b721a0ull /* FREEZE_ENTITY_POSITION's: the entity, a BOOL at +0x10 (its handler) */
-#define FLY_VA_LOCK 0x1050ull      /* (the lock object): the lock every native handler takes */
-#define FLY_VA_UNLOCK 0x1000ull
-#define FLY_VA_LOCK_OBJ 0xe6b6f10ull
+#define FLY_VA_FREEZE VI_A(0x6b721a0ull, 0x6a937f0ull) /* FREEZE_ENTITY_POSITION's: the entity, a BOOL at +0x10 (its handler) */
+#define FLY_VA_LOCK VI_A(0x1050ull, 0x1040ull)      /* (the lock object): the lock every native handler takes */
+#define FLY_VA_UNLOCK VI_A(0x1000ull, 0xff0ull)
+#define FLY_VA_LOCK_OBJ VI_A(0xe6b6f10ull, 0xe5d3610ull)
 typedef void (*fly_lock_fn)(void *);
 typedef void (*fly_xform_fn)(uint8_t *, uint8_t *, int, int, int);
 #define FLY_SPEED 15.0f          /* metres a second, the stick fully over */
@@ -1698,9 +1698,9 @@ static void fly_tick(fly_nctx *ctx)
  * on into the generic ragdoll activator 0x40927c0. From the first fly ON that slot (live RELRO, relocated at load)
  * points through fly_fall_stub: g_fly_no_fall set, it returns (counted); otherwise it jumps on to the game's method
  * with every register as the caller left it. Other ragdoll causes (shot, hit, a car) are left as they are */
-#define FLY_VA_FALL_VTBL 0xa3a50c8ull     /* the fall event's vtable */
+#define FLY_VA_FALL_VTBL VI_A(0xa3a50c8ull, 0xa3011b8ull)     /* the fall event's vtable */
 #define FLY_FALL_SLOT 12u                 /* its response */
-#define FLY_VA_FALL_RESPONSE 0x466ea20ull /* the game's method in that slot */
+#define FLY_VA_FALL_RESPONSE VI_A(0x466ea20ull, 0x451cc60ull) /* the game's method in that slot */
 extern "C" int sceKernelMprotect(const void *addr, size_t len, int prot) __attribute__((weak));
 static volatile uint8_t g_fly_no_fall __asm__("g_fly_no_fall") __attribute__((used)) = 0;
 static volatile uint32_t g_fly_falls_kept __asm__("g_fly_falls_kept") __attribute__((used)) = 0;
@@ -1755,15 +1755,15 @@ static uint32_t g_fly_off_ms = 0, g_fly_still_ms = 0, g_fly_down_ms = 0, g_fly_l
  * mapped, readable page (game code is execute-only: a page without the read bit is skipped) - and a candidate is only
  * logged as a task if its first qword (the vtable) is in the RELRO band. A task's +0x10 body object tells anim from
  * RAG by its vtable ---- */
-#define FLY_TASKS_STRIDE_VA 0xdcece4cull /* *(u32): the game-map stride (live 2026-12-05) */
-#define FLY_TASKS_GM_VA 0xdcece58ull     /* *(u64): the game map (slot = *(u16)(gm + (idx*stride + 0x46)*2)) */
-#define FLY_TASKS_PD_VA 0xdcece68ull     /* *(u64): the ped directory (brain = *(pd+0x460) + slot * *(pd+0x468)) */
+#define FLY_TASKS_STRIDE_VA VI_A(0xdcece4cull, 0xdc0927cull) /* *(u32): the game-map stride (live 2026-12-05) */
+#define FLY_TASKS_GM_VA VI_A(0xdcece58ull, 0xdc09288ull)     /* *(u64): the game map (slot = *(u16)(gm + (idx*stride + 0x46)*2)) */
+#define FLY_TASKS_PD_VA VI_A(0xdcece68ull, 0xdc09298ull)     /* *(u64): the ped directory (brain = *(pd+0x460) + slot * *(pd+0x468)) */
 #define FLY_TASKS_M_OFF 0x640u           /* brain + this = the task manager M (vtable at +0) */
 #define FLY_TASKS_TYPE_OFF 0xd0u         /* task + this: *(u32) & 0x7ff = the task type */
-#define FLY_TASKS_RELRO_LO 0x9ecc000ull  /* image VA: the task vtable band (fly_fall's FLY_VA_FALL_VTBL is in it too) */
-#define FLY_TASKS_RELRO_HI 0xa3f0000ull
-#define FLY_TASKS_PED_VTBL 0xa15c0b0ull /* image VA: a task's +0x10 animated-body object -> "anim" */
-#define FLY_TASKS_RAG_VTBL 0xa3b4f20ull /* image VA: ... the ragdoll body -> "RAG" (snapshot B) */
+#define FLY_TASKS_RELRO_LO VI_A(0x9ecc000ull, 0x9e28000ull)  /* image VA: the task vtable band (fly_fall's FLY_VA_FALL_VTBL is in it too) */
+#define FLY_TASKS_RELRO_HI VI_A(0xa3f0000ull, 0xa34c000ull)
+#define FLY_TASKS_PED_VTBL VI_A(0xa15c0b0ull, 0xa0b7f50ull) /* image VA: a task's +0x10 animated-body object -> "anim" */
+#define FLY_TASKS_RAG_VTBL VI_A(0xa3b4f20ull, 0xa311010ull) /* image VA: ... the ragdoll body -> "RAG" (snapshot B) */
 /* a coarse user-pointer bound - the readability query is the real gate, so this only rejects null, small ints and
  * absurd values; it does not try to pin the exact heap VA range [INFERENCE] */
 #define FLY_TASKS_PTR_LO 0x100000ull
@@ -2557,7 +2557,7 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
         d[6] = 0x80;        /* the right stick's turn: fly_tick turns the body */
     }
 #if G6_VR
-    else if (g_vr_look_on && !g_vr_move_head && *(volatile float *)(uintptr_t)(GAME_BASE + 0xd8269d0ull) < 0.25f)
+    else if (g_vr_look_on && !g_vr_move_head && *(volatile float *)(uintptr_t)(GAME_BASE + FLY_VA_CAMERA + 0x60u) < 0.25f)
     { /* look mode: the camera's heading carries the head's yaw, and the game moves along the camera - the left stick
        * turned back by it, so running goes where the body faces (console 2026-12-09: "the movement direction also
        * follows my head"). On foot only: the camera frame's vehicle blend (+0x60 of 0xd826970, VI-Patch's First person
@@ -3128,7 +3128,7 @@ static void menu_install(void)
     md_init_tiling();
     g_menu_install_t = tsc();
     const uint64_t cur = *(volatile uint64_t *)(uintptr_t)MENU_PAD_GOT;
-    if (!cur || (cur >= GAME_BASE && cur < GAME_BASE + 0xe7c8000ull))
+    if (!cur || (cur >= GAME_BASE && cur < GAME_BASE + VI_VA_EBOOT_END))
     {
         g_menu_hook_rc = 1; /* not a library address: leave it */
     }

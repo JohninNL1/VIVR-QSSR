@@ -29,9 +29,8 @@ reg_entry(uint64_t handle, uint64_t set_index, uint64_t start_index, uint64_t bu
     if (!s->fn_alloc2 && s->got2 && !s->h2_installed) {
         /* not resolved when m2inj armed us: read the slot now, on the game's main thread. Accept it only if it
          * points outside the eboot (a resolved system-library address); otherwise hook2 stays off. */
-        const uint64_t eb = s->got2 - REG_VA_GOT2;
         const uint64_t live = *(volatile const uint64_t *)(uintptr_t)s->got2;
-        if (live && (live < eb || live >= eb + REG_VA_EBOOT_END))
+        if (live && (live < s->eboot_base || live >= s->eboot_end))
             s->fn_alloc2 = live;
     }
     if (s->fn_alloc2 && s->got2 && s->hook2_addr && !s->h2_installed) {

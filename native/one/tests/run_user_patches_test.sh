@@ -8,4 +8,5 @@ CC=${CC:-cc}
 B=$(mktemp -d); trap 'rm -rf "$B"' EXIT
 "$CC" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -o "$B/user_patches_test" \
   "$HERE/user_patches_test.c"
-"$B/user_patches_test" "$REPO/patches/PPSA38500.xml"
+"$B/user_patches_test" "$REPO/patches/PPSA38500.xml" 01.002.001
+"$B/user_patches_test" "$REPO/patches/01.003.001/PPSA38500.xml" 01.003.001

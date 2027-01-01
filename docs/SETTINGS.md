@@ -1,8 +1,8 @@
 # PS5 VR settings
 
-DEV.7 requires firmware 13.60. It recognizes PPSA01547 and PPSA38500.
-Version 01.002.001 has a VR profile. Version 01.003.001 is recognized and
-left untouched for 2D. [Installation](../README.md) covers controls and logs.
+DEV.8 requires firmware 13.60. It recognizes PPSA01547 and PPSA38500.
+Versions 01.002.001 and [01.003.001](vi-01.003.001.md) have a VR profile.
+The second needs DEV.8 or newer. [Installation](../README.md) covers controls and logs.
 
 ## Automatic renderer
 

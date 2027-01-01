@@ -1,5 +1,11 @@
 # TODO
 
+## GTA VI 01.003.001 (2027-01-01): built and checked offline, not yet run on a console
+
+- Console test in the order of `docs/vi-01.003.001.md` ("First console test"), flat first, the optional parts last.
+- Phone mode: find the phone state byte in the running game (`VR_VA_PHONE_STATE`, off until then).
+- The SDK word of an original (not backported) 01.003.001 eboot, for `FW_SDK_IS_STOCK`.
+
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
 Built, not yet run on the console. From upstream (v0.10 TEST, `origin/main` `fbf7729`), adapted to `/data/vivr`:

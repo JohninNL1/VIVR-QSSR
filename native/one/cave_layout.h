@@ -16,9 +16,11 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include "../vi_addr.h"
 
-#define CL_LO 0x8f69300u   /* the padding: the last code byte is at 0x8f692db (eboot text segment memsz 0x8f692dc) */
-#define CL_HI 0x8f6c000u   /* .rodata starts here (not executable) */
+#define CL_LO VI_PAD(0x8f69300u)   /* the padding: the last code byte is at 0x8f692db (eboot text segment memsz 0x8f692dc) */
+#define CL_HI VI_PAD(0x8f6c000u)   /* .rodata starts here (not executable) */
+#define CL_LEN 0x2d00u     /* CL_HI - CL_LO, in both versions */
 #define CL_MARGIN 32u      /* kept clear around anything taken */
 #define CL_ALIGN 0x40u     /* where a moved piece may start */
 #define CL_MAX_EXTRA 96
@@ -32,7 +34,8 @@ struct cl_piece {
     uint32_t va;        /* out: where it goes (0 = no room) */
 };
 
-/* the known VI-Patch pieces for 01.002.001 (github.com/ZiZc3/VI-Patch src/patches.h; fwprobe.c lists the same) */
+/* the known VI-Patch pieces for 01.002.001 (github.com/ZiZc3/VI-Patch src/patches.h; fwprobe.c lists the same). Its
+ * 01.003.001 pieces (Leonida 3.4.0 caves.map, FGNG 1.0.1) keep their offsets in the padding: VI_PAD */
 static const struct {
     uint32_t va, len;
     const char *who;
@@ -44,8 +47,9 @@ static const struct {
     {0x8f6bfa8u, 80u, "VI-Patch FOV"},
 };
 #define CL_NKNOWN (sizeof(CL_KNOWN) / sizeof(CL_KNOWN[0]))
+#define CL_KNOWN_VA(k) VI_PAD(CL_KNOWN[k].va)
 
-static uint8_t cl_taken[CL_HI - CL_LO];
+static uint8_t cl_taken[CL_LEN];
 
 static void cl_mark(uint32_t va, uint32_t len) {
     const uint32_t a = va > CL_LO + CL_MARGIN ? va - CL_MARGIN : CL_LO;
@@ -58,7 +62,7 @@ static void cl_mark(uint32_t va, uint32_t len) {
 /* the next used run at or after area offset *at: non-padding bytes, gaps under 16 merged (as fwprobe reports them).
  * 1 and its VA range in *va / *len, *at past it; 0 when there is none left. */
 static int cl_next_run(const uint8_t *area, uint8_t pad, uint32_t *at, uint32_t *va, uint32_t *len) {
-    const uint32_t n = CL_HI - CL_LO;
+    const uint32_t n = CL_LEN;
     uint32_t i = *at;
     while (i < n && area[i] == pad)
         i++;
@@ -113,10 +117,10 @@ static int cl_known_present(const uint8_t *area, uint8_t pad, struct cl_range *o
     int m = 0;
     for (size_t k = 0; k < CL_NKNOWN && m < cap; k++) {
         int present = 0;
-        for (uint32_t x = CL_KNOWN[k].va; !present && x < CL_KNOWN[k].va + CL_KNOWN[k].len && x < CL_HI; x++)
+        for (uint32_t x = CL_KNOWN_VA(k); !present && x < CL_KNOWN_VA(k) + CL_KNOWN[k].len && x < CL_HI; x++)
             present = x >= CL_LO && area[x - CL_LO] != pad;
         if (present) {
-            out[m].va = CL_KNOWN[k].va, out[m].len = CL_KNOWN[k].len;
+            out[m].va = CL_KNOWN_VA(k), out[m].len = CL_KNOWN[k].len;
             if (who)
                 who[m] = CL_KNOWN[k].who;
             m++;
@@ -129,7 +133,7 @@ static int cl_known_present(const uint8_t *area, uint8_t pad, struct cl_range *o
 static uint8_t cl_pad_byte(const uint8_t *area) {
     static uint32_t count[256];
     memset(count, 0, sizeof(count));
-    for (uint32_t i = 0; i < CL_HI - CL_LO; i++)
+    for (uint32_t i = 0; i < CL_LEN; i++)
         count[area[i]]++;
     uint32_t best = 0;
     for (uint32_t b = 1; b < 256; b++)

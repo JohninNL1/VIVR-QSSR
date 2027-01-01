@@ -21,10 +21,13 @@
 #include "../vivr_dir.h"
 
 #include "game_patches.h"
+#include "game_patches_003.h"
+/* this game's table (vi_addr.h): the same ids at the same indices in both */
+#define GP_TAB (VI_IS_003 ? GP_PATCHES_003 : GP_PATCHES)
 #include "../m3b3/qssr_profile.h"
 
 #define GP_BASE 0x400000u /* the XML's addresses are the eboot's at its usual base */
-#define GP_STEP_SITE 0x0afab4a0u /* the game's 1/30 s frame step (data): every frame-rate patch rewrites it */
+#define GP_STEP_SITE VI_A(0x0afab4a0u, 0x0af01fe0u) /* the game's 1/30 s frame step (data): every frame-rate patch rewrites it */
 
 /* A base PS5 cannot start the game with frame generation unless "GPU memory -1 GiB" is on: the game's one 6236 MiB GPU
  * block no longer fits after our display buffers (a tester's 11.20 log: 6126 MiB left, rc 0x80020023, crash). So on a
@@ -73,9 +76,14 @@ const char *one_no_pool(void) {
  *    1 GiB pool did not fit (black screen). -1 GiB gives that room back (#36 ran PSSR with the block at 4700 MiB,
  *    1536 MiB smaller, for 320 s).
  * A base PS5 has no PSSR: the switch changes nothing there. */
-#define GP_PSSR_STUB 0x8f67550u
-static const uint8_t GP_PSSR_ORIG[16] = {0xff, 0x25, 0x0a, 0x33, 0x48, 0x01, 0x68, 0x06,
-                                         0x01, 0x00, 0x00, 0xe9, 0x80, 0xef, 0xff, 0xff}; /* jmp [GOT]; push; jmp PLT0 */
+#define GP_PSSR_STUB VI_A(0x8f67550u, 0x8ec7540u)
+/* jmp [GOT]; push index; jmp PLT0. 01.003.001's whole stub hashes to the region the MVFG port took from its eboot
+ * (fingerprint_003.h) */
+static const uint8_t GP_PSSR_ORIGS[2][16] = {
+    {0xff, 0x25, 0x0a, 0x33, 0x48, 0x01, 0x68, 0x06, 0x01, 0x00, 0x00, 0xe9, 0x80, 0xef, 0xff, 0xff},
+    {0xff, 0x25, 0x12, 0xf4, 0x47, 0x01, 0x68, 0x07, 0x01, 0x00, 0x00, 0xe9, 0x70, 0xef, 0xff, 0xff},
+};
+#define GP_PSSR_ORIG (GP_PSSR_ORIGS[VI_IS_003 ? 1 : 0])
 static const uint8_t GP_PSSR_OFF[3] = {0x31, 0xc0, 0xc3};                               /* xor eax,eax; ret */
 static int gp_keep_pssr(void) {
     struct stat st;
@@ -147,9 +155,9 @@ static int g_gp_in[GP_COUNT];
 static int gp_written_ranges(uint32_t *va, uint32_t *len, int cap) {
     int m = 0;
     for (int i = 0; i < GP_COUNT; i++)
-        for (uint32_t l = 0; g_gp_in[i] && l < GP_PATCHES[i].nlines && m < cap; l++, m++) {
-            va[m] = GP_PATCHES[i].lines[l].addr - GP_BASE;
-            len[m] = GP_PATCHES[i].lines[l].len;
+        for (uint32_t l = 0; g_gp_in[i] && l < GP_TAB[i].nlines && m < cap; l++, m++) {
+            va[m] = GP_TAB[i].lines[l].addr - GP_BASE;
+            len[m] = GP_TAB[i].lines[l].len;
         }
     return m;
 }
@@ -157,10 +165,10 @@ static int gp_written_ranges(uint32_t *va, uint32_t *len, int cap) {
  * names what uses the code padding) */
 static const char *gp_written_at(uint32_t lo, uint32_t hi) {
     for (int i = 0; i < GP_COUNT; i++)
-        for (uint32_t l = 0; g_gp_in[i] && l < GP_PATCHES[i].nlines; l++) {
-            const uint32_t va = GP_PATCHES[i].lines[l].addr - GP_BASE;
-            if (va < hi && va + GP_PATCHES[i].lines[l].len > lo)
-                return GP_PATCHES[i].name;
+        for (uint32_t l = 0; g_gp_in[i] && l < GP_TAB[i].nlines; l++) {
+            const uint32_t va = GP_TAB[i].lines[l].addr - GP_BASE;
+            if (va < hi && va + GP_TAB[i].lines[l].len > lo)
+                return GP_TAB[i].name;
         }
     return NULL;
 }
@@ -177,7 +185,7 @@ static void gp_write_state(int pid) {
     fprintf(f, "# pid %d\n# the built-in patches in the game at this launch (written by the payload)\n", pid);
     for (int i = 0; i < GP_COUNT; i++)
         if (g_gp_in[i])
-            fprintf(f, "%s\n", GP_PATCHES[i].id);
+            fprintf(f, "%s\n", GP_TAB[i].id);
     fclose(f);
 }
 
@@ -321,7 +329,7 @@ static int g_gp_force_tv120;
 static int gp_external_fps(void) {
     char conflict[128];
     for (int i = 0; i < GP_COUNT; i++) {
-        const struct gp_patch *patch = &GP_PATCHES[i];
+        const struct gp_patch *patch = &GP_TAB[i];
         if (strcmp(patch->id, VR_40_TV_ID) != 0)
             continue;
         for (uint32_t j = 0; j < patch->nlines; j++) {
@@ -338,15 +346,21 @@ static int gp_external_fps(void) {
 static int g_gp_vr_app = -1; /* gp_vr_app of this launch's game (vr_hmd_note) */
 /* Stock 01.002.001 dump, 2026-12-30. FP_REGIONS covers the first 0x800
  * bytes of apply. Native reconstruction depends on the later UAV bindings,
- * conditional third dispatch, and context writer too. Read only on opt-in. */
+ * conditional third dispatch, and context writer too. Read only on opt-in.
+ * 01.003.001: the same three from its decrypted eboot, 2027-01-01
+ * (patches/make_xml_003.py --eboot prints them). */
 static int gp_taa_matches(int pid, uintptr_t base) {
-    static const struct { uint32_t va, len; uint64_t hash; } sites[] = {
-        {0x62eae60, 0x2030, UINT64_C(0x5f43e2e8f487d174)},
-        {0x920b80, 0x119, UINT64_C(0x0a4f6983e21f053f)},
-        {0x62eabb0, 0x1b0, UINT64_C(0x5911e67a1eab0548)},
+    static const struct gp_site { uint32_t va, len; uint64_t hash; } both[2][3] = {
+        {{0x62eae60, 0x2030, UINT64_C(0x5f43e2e8f487d174)},
+         {0x920b80, 0x119, UINT64_C(0x0a4f6983e21f053f)},
+         {0x62eabb0, 0x1b0, UINT64_C(0x5911e67a1eab0548)}},
+        {{0x61f9980, 0x2030, UINT64_C(0xf3d2a582a3acba11)},
+         {0x931b60, 0x119, UINT64_C(0x909892173341f392)},
+         {0x61f96d0, 0x1b0, UINT64_C(0x0b04da101d434839)}},
     };
+    const struct gp_site *const sites = both[VI_IS_003 ? 1 : 0];
     uint8_t bytes[1024];
-    for (size_t i = 0; i < sizeof(sites) / sizeof(sites[0]); ++i) {
+    for (size_t i = 0; i < 3; ++i) {
         uint64_t hash = UINT64_C(0xcbf29ce484222325);
         for (size_t pos = 0; pos < sites[i].len; ) {
             size_t n = sites[i].len - pos;
@@ -444,9 +458,9 @@ static int gp_vr_launch(int pid, uintptr_t base, int model, int use_qssr) {
 }
 /* a PS Patch System entry switched on over any line of built-in patch i: its name into name */
 static int gp_psp_over(int i, char *name, size_t cap) {
-    for (uint32_t l = 0; l < GP_PATCHES[i].nlines; l++) {
-        const uint32_t va = GP_PATCHES[i].lines[l].addr - GP_BASE;
-        if (up_psp_touches(va, va + GP_PATCHES[i].lines[l].len, name, cap))
+    for (uint32_t l = 0; l < GP_TAB[i].nlines; l++) {
+        const uint32_t va = GP_TAB[i].lines[l].addr - GP_BASE;
+        if (up_psp_touches(va, va + GP_TAB[i].lines[l].len, name, cap))
             return 1;
     }
     return 0;
@@ -577,11 +591,10 @@ int one_patch_game(int pid) {
         out("game detected: %s %s, direct memory %lld MiB\n", g_vi_title,
             vi_build_name((enum vi_build)version), (long long)dms_mib);
         if (!vi_has_vr_profile((enum vi_build)version)) {
-            g_vi_skip = version == VI_003
-                ? "VIVR: VI 01.003.001 detected. No matching VR profile yet. Starting in 2D."
-                : "VIVR: unrecognized VI executable. Starting in 2D.";
+            g_vi_skip = "VIVR: unrecognized VI executable. Starting in 2D.";
             return -1;
         }
+        g_vi_003 = version == VI_003; /* every address from here on (vi_addr.h) */
         struct stat st;
         const int module = model == GP_MODEL_BASE && stat(VR_MODULE_FILE, &st) == 0 && S_ISREG(st.st_mode);
         const int route = vr_renderer(model, module);
@@ -630,7 +643,7 @@ int one_patch_game(int pid) {
             pssr_pct = atoi(vr_res + 5); /* vr_res is "pssr-NN" */
         else
             for (int i = 0; i < GP_COUNT; i++) {
-                const char *pid = GP_PATCHES[i].id;
+                const char *pid = GP_TAB[i].id;
                 if (strncmp(pid, "pssr-", 5) == 0 && pid[5] >= '0' && pid[5] <= '9' && gp_on(pid))
                     pssr_pct = atoi(pid + 5);
             }
@@ -653,7 +666,7 @@ int one_patch_game(int pid) {
             vpro.sun == 2 ? "PRO (tier 2)" : vpro.sun == 1 ? "LOW (tier 1)" : "off",
             vpro.bvh == 3 ? "PRO (3)" : vpro.bvh == 2 ? "base (2)" : "LOW (0)");
     for (int i = 0; i < GP_COUNT; i++) {
-        const char *id = GP_PATCHES[i].id;
+        const char *id = GP_TAB[i].id;
         want[i] = gp_on(id);
         if (!strcmp(id, "q-mip-balanced"))
             want[i] = mip == VR_MIP_BALANCED;
@@ -676,10 +689,10 @@ int one_patch_game(int pid) {
             want[i] = 1;
             if (!said && model == GP_MODEL_BASE)
                 out("game patches: base PS5 (direct memory %lld MiB): \"%s\" switched on automatically - the game cannot "
-                    "start with frame generation without it\n", (long long)dms_mib, GP_PATCHES[i].name);
+                    "start with frame generation without it\n", (long long)dms_mib, GP_TAB[i].name);
             else if (!said)
                 out("game patches: PSSR will be live on this Pro: \"%s\" switched on automatically - PSSR's memory and "
-                    "frame generation's do not both fit otherwise\n", GP_PATCHES[i].name);
+                    "frame generation's do not both fit otherwise\n", GP_TAB[i].name);
         }
         /* the close game fix: on unless /data/vivr/ps5-fg-patch-closefix-off (no menu row since v0.7 - it only fixes
          * the hang / CE-108255-1 when the game is closed from the PS menu after loading a save) */
@@ -687,7 +700,7 @@ int one_patch_game(int pid) {
             want[i] = 1;
             if (!said)
                 out("game patches: \"%s\" on by default (" VIVR_DIR "ps5-fg-patch-closefix-off turns it off)\n",
-                    GP_PATCHES[i].name);
+                    GP_TAB[i].name);
         }
         /* the script tick (Fly like Superman, menu.inc fly_tick): on unless /data/vivr/ps5-fg-patch-script-tick-off - with
          * the menu's row off it changes nothing (the stub's slot stays 0 until the module writes it) */
@@ -695,7 +708,7 @@ int one_patch_game(int pid) {
             want[i] = 1;
             if (!said)
                 out("game patches: \"%s\" on by default (" VIVR_DIR "ps5-fg-patch-script-tick-off turns it off)\n",
-                    GP_PATCHES[i].name);
+                    GP_TAB[i].name);
         }
         /* skip intro logos: on unless /data/vivr/ps5-fg-patch-skipintro-off (owner 2026-12-07: wanted by default; its
          * menu row is on the TV's Game patches page only, so a headset-only player could not turn it on). The -off wins
@@ -703,7 +716,7 @@ int one_patch_game(int pid) {
         if (strcmp(id, "skipintro") == 0) {
             const int off = gp_on("skipintro-off");
             if (want[i] != !off && !said)
-                out("game patches: \"%s\" %s\n", GP_PATCHES[i].name,
+                out("game patches: \"%s\" %s\n", GP_TAB[i].name,
                     off ? "off (" VIVR_DIR "ps5-fg-patch-skipintro-off)"
                         : "on by default (" VIVR_DIR "ps5-fg-patch-skipintro-off turns it off)");
             want[i] = !off;
@@ -714,7 +727,7 @@ int one_patch_game(int pid) {
          * already has it (a backport, the PS Patch System) is left as it is. With pro mode, "pro-mode" does it. */
         if (strcmp(id, "pro-mode") == 0 && want[i] && !pro) {
             if (!said)
-                out("game patches: \"%s\" is switched on, but %s - not applied\n", GP_PATCHES[i].name,
+                out("game patches: \"%s\" is switched on, but %s - not applied\n", GP_TAB[i].name,
                     keep ? VIVR_DIR "ps5-fg-keep-pssr is there" : "this is not a PS5 Pro");
             want[i] = 0;
         }
@@ -722,7 +735,7 @@ int one_patch_game(int pid) {
         if (strcmp(id, "lod-50") == 0 && want[i] && gp_on("lod-75")) {
             if (!said)
                 out("game patches: \"%s\" also switched on - only one draw distance at a time, 75%% kept\n",
-                    GP_PATCHES[i].name);
+                    GP_TAB[i].name);
             want[i] = 0;
         }
         /* a base PS5 renders at 1080p unless a resolution is chosen: /data/vivr/ps5-fg-patch-res-1296 / -720, or -1440 for
@@ -733,7 +746,7 @@ int one_patch_game(int pid) {
             want[i] = 1;
             if (!said)
                 out("game patches: base PS5: \"%s\" switched on automatically (" VIVR_DIR "ps5-fg-patch-res-1440 keeps the "
-                    "game's 1440p)\n", GP_PATCHES[i].name);
+                    "game's 1440p)\n", GP_TAB[i].name);
         }
         /* a VR launch: the VR render resolution (gp_vr_res) instead of the player's own, which a flat launch keeps */
         if (vr && strncmp(id, "res-", 4) == 0)
@@ -752,7 +765,7 @@ int one_patch_game(int pid) {
             if (want[i] && !pssr_live) {
                 if (!said)
                     out("game patches: \"%s\" needs PSSR live, and it is not at this launch - not applied\n",
-                        GP_PATCHES[i].name);
+                        GP_TAB[i].name);
                 want[i] = 0;
             }
         }
@@ -769,7 +782,7 @@ int one_patch_game(int pid) {
             if (w && lod)
                 w = pssr_pct == 35 || pssr_pct == 40 || gp_on("pssr-lodbias-on");
             if (!said && pssr_live)
-                out("game patches: \"%s\" %s at PSSR %d %%%s\n", GP_PATCHES[i].name, w ? "on" : "off", pssr_pct,
+                out("game patches: \"%s\" %s at PSSR %d %%%s\n", GP_TAB[i].name, w ? "on" : "off", pssr_pct,
                     lod && !w && !gp_on("pssr-lodbias-off")
                         ? " (the game's own bias suits this scale; " VIVR_DIR "ps5-fg-patch-pssr-lodbias-on forces it)"
                         : "");
@@ -785,14 +798,14 @@ int one_patch_game(int pid) {
             if (res++) {
                 if (!said)
                     out("game patches: \"%s\" also switched on - only one render resolution at a time, skipped\n",
-                        GP_PATCHES[i].name);
+                        GP_TAB[i].name);
                 want[i] = 0;
             } else if (!said) {
                 uint32_t pva[4], plen[4];
-                const uint32_t site = GP_PATCHES[i].lines[0].addr - GP_BASE;
-                if (up_psp_ranges(site, site + GP_PATCHES[i].lines[0].len, pva, plen, 4) > 0)
+                const uint32_t site = GP_TAB[i].lines[0].addr - GP_BASE;
+                if (up_psp_ranges(site, site + GP_TAB[i].lines[0].len, pva, plen, 4) > 0)
                     out("game patches: \"%s\" - but a PS Patch System entry on the same site is switched on and writes "
-                        "after us: turn it off there, or its resolution is the one the game gets\n", GP_PATCHES[i].name);
+                        "after us: turn it off there, or its resolution is the one the game gets\n", GP_TAB[i].name);
             }
         }
         /* at a VR launch the VR graphics page's Pro settings decide the ray-traced sun (gp_vr_pro_want), not the flat
@@ -803,7 +816,7 @@ int one_patch_game(int pid) {
          * mode, whose preset has its own tier (2) that this would lower */
         if (strcmp(id, "rt-sun") == 0 && want[i] && (model != GP_MODEL_PRO || pro)) {
             if (!said)
-                out("game patches: \"%s\" is switched on, but %s - not applied\n", GP_PATCHES[i].name,
+                out("game patches: \"%s\" is switched on, but %s - not applied\n", GP_TAB[i].name,
                     pro ? "pro mode is on (its preset has ray-traced sun shadows of its own)" : "this is not a PS5 Pro");
             want[i] = 0;
         }
@@ -816,7 +829,7 @@ int one_patch_game(int pid) {
             snprintf(onf, sizeof(onf), "%s-on", id);
             if (!said && !pick && (want[i] || gp_on(onf)))
                 out("game patches: VR launch: \"%s\" left out - the VR graphics page's Pro settings set the same "
-                    "setting\n", GP_PATCHES[i].name);
+                    "setting\n", GP_TAB[i].name);
             want[i] = pick;
         }
         /* the VR set (GP_VR_SET): at a VR launch on by itself - unless switched off for VR, or the PS Patch System has
@@ -834,7 +847,7 @@ int one_patch_game(int pid) {
             } else if (gp_psp_over(i, psp, sizeof(psp))) {
                 if (!said)
                     out("game patches: VR launch: \"%s\" left to the PS Patch System (its \"%s\" is switched on over "
-                        "it)\n", GP_PATCHES[i].name, psp);
+                        "it)\n", GP_TAB[i].name, psp);
                 list = NULL;
             } else {
                 want[i] = 1;
@@ -847,18 +860,18 @@ int one_patch_game(int pid) {
             if (keep) {
                 if (want[i] && !said)
                     out("game patches: \"%s\" is switched on, but " VIVR_DIR "ps5-fg-keep-pssr is there - not applied\n",
-                        GP_PATCHES[i].name);
+                        GP_TAB[i].name);
                 want[i] = 0;
             } else if (pro) {
                 if (!said)
                     out("game patches: pro mode (" VIVR_DIR "ps5-fg-patch-pro-mode): the Pro check stays the game's, \"%s\" "
-                        "is not applied - PSSR alone is taken out\n", GP_PATCHES[i].name);
+                        "is not applied - PSSR alone is taken out\n", GP_TAB[i].name);
                 want[i] = 0;
             } else if (!want[i]) {
                 want[i] = 1;
                 if (!said)
                     out("game patches: \"%s\" switched on automatically (frame generation uses the non-PSSR upscaler; "
-                        VIVR_DIR "ps5-fg-keep-pssr turns this off, experimental)\n", GP_PATCHES[i].name);
+                        VIVR_DIR "ps5-fg-keep-pssr turns this off, experimental)\n", GP_TAB[i].name);
             }
         }
         n += want[i];
@@ -878,13 +891,13 @@ int one_patch_game(int pid) {
      * this came on for VR too */
     if (!fps && !vr && gp_on("120hz") && !up_wants_site(GP_STEP_SITE, 4))
         for (int i = 0; i < GP_COUNT; i++)
-            if (strcmp(GP_PATCHES[i].id, "fps-40") == 0 && !want[i]) {
+            if (strcmp(GP_TAB[i].id, "fps-40") == 0 && !want[i]) {
                 want[i] = 1;
                 n++;
                 if (!said)
                     out("game patches: 120 Hz output is FORCED and no frame-rate patch is on: \"%s\" switched on "
                         "automatically - as shipped the game is timed for 30 fps and runs fast at 40 (the menu's Frame "
-                        "rate picks another)\n", GP_PATCHES[i].name);
+                        "rate picks another)\n", GP_TAB[i].name);
             }
     /* the PS Patch System's own "120 Hz forced" (its Settings): the TV at 120 Hz from launch, where the stock game's
      * 30 fps lock (every second vblank) lets it run 60 fps - twice its speed, as it steps its world per frame - until
@@ -893,7 +906,7 @@ int one_patch_game(int pid) {
     if (!said && up_psp_forces_120hz()) {
         int lock = up_wants_site(GP_STEP_SITE, 4);
         for (int i = 0; i < GP_COUNT && !lock; i++)
-            lock = want[i] && gp_is_fps(GP_PATCHES[i].id);
+            lock = want[i] && gp_is_fps(GP_TAB[i].id);
         if (!lock)
             out("WARNING: the PS Patch System forces 120 Hz (its Settings: apply_120hz_videoout in " UP_PSP_GLOBAL
                 ") - with no frame-rate patch the game runs 60 fps, twice its speed, from its launch until frame "
@@ -919,7 +932,7 @@ int one_patch_game(int pid) {
     if (rd((pid_t)pid, base + GP_PSSR_STUB, cur, 16) != 0) /* readable yet? (the code; the patches' sites are in it) */
         return 0;
     for (int i = 0; i < GP_COUNT; i++)
-        if (want[i] && rd((pid_t)pid, base + GP_PATCHES[i].lines[0].addr - GP_BASE, cur, GP_PATCHES[i].lines[0].len) != 0)
+        if (want[i] && rd((pid_t)pid, base + GP_TAB[i].lines[0].addr - GP_BASE, cur, GP_TAB[i].lines[0].len) != 0)
             return 0;
     const int stopped = (kill(pid, SIGSTOP) == 0);
     if (stopped)
@@ -931,7 +944,7 @@ int one_patch_game(int pid) {
     for (int i = 0; i < GP_COUNT; i++) {
         if (!want[i])
             continue;
-        const struct gp_patch *p = &GP_PATCHES[i];
+        const struct gp_patch *p = &GP_TAB[i];
         uint32_t orig = 0, already = 0;
         for (uint32_t l = 0; l < p->nlines; l++) {
             const struct gp_line *ln = &p->lines[l];

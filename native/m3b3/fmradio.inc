@@ -16,6 +16,7 @@
  *    VR the mask is dropped (menu_pad_hook), so the radio never takes the pad from VR gameplay or the VR menu.
  *  The radio sees VIVR through a /data/ps5-lsfg/ folder (vivr_dirs.inc, made before every
  *  launch); not seeing it, the radio writes over our reg_shared. ---- */
+/* 01.002.001 only: the radio is built for that version, and 01.003.001's free .bss does not reach down that far */
 #define FM_BRIDGE_ADDR (GAME_BASE + 0xe7c5800ull)
 #define FM_BRIDGE_MAGIC 0x4742444d46365347ull /* "GS6FMDBG" */
 #define FM_LAYER_MAGIC 0x5259414c4d465347ull  /* "GSFMLAYR" */
@@ -64,6 +65,11 @@ static void fm_alloc_vma(VmaAllocator allocator)
     struct stat st;
     if (stat(FM_DIR, &st) != 0 || !S_ISDIR(st.st_mode))
         return; /* no radio on this console */
+    if (VI_IS_003)
+    {
+        flog(FM_LOG, "fm radio: %s found, not shown: the radio is for GTA VI 01.002.001, this is 01.003.001\n", FM_DIR);
+        return;
+    }
     const size_t bytes = 2u * FM_BUF_BYTES + 2u * FM_COL_BYTES + 2u * FM_ALPHA_BYTES + 64u;
     VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size = bytes;

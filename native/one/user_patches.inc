@@ -19,7 +19,8 @@
 
 #include "xml_patches.h"
 
-#define UP_APPVER "01.002.001" /* the build every address here is for (game_patches.h, fingerprint.h) */
+/* the version the game process is (vi_addr.h): the addresses here are for that one */
+#define UP_APPVER (VI_IS_003 ? "01.003.001" : "01.002.001")
 /* the paths: overridable for the host test (tests/user_patches_test.c) */
 #ifndef UP_PSP_XML
 #define UP_TITLE g_vi_title
@@ -62,27 +63,31 @@ static struct {
 static int up_nfiles, up_n, up_want;
 static struct up_ent up_ents[UP_MAX];
 
-/* frame generation's own sites in the game (VA): an XML line may not change them */
+/* frame generation's own sites in the game (VA in 01.002.001, in 01.003.001): an XML line may not change them */
 static const struct {
-    uint32_t va, len;
+    uint32_t va2, va3, len;
     const char *what;
 } UP_KEEP[] = {
-    {0x8f678e0u, 0x10u, "frame generation's display-buffer hook (m2inj)"},
-    {0xa3eaa28u, 8u, "frame generation's display-buffer hook (m2inj)"},
-    {0x8f69210u, 0x10u, "frame generation's flip hook (m3b3c)"},
-    {0xa3eb6c0u, 8u, "frame generation's flip hook (m3b3c)"},
-    {0xa3ea780u, 8u, "the menu's controller hook (menu.inc)"},
-    {0x8f67550u, 0x10u, "the PSSR check (frame generation sets it)"},
-    {0xa3ea860u, 8u, "the PSSR check (frame generation sets it)"},
+    {0x8f678e0u, 0x8ec78d0u, 0x10u, "frame generation's display-buffer hook (m2inj)"},
+    {0xa3eaa28u, 0xa346b20u, 8u, "frame generation's display-buffer hook (m2inj)"},
+    {0x8f69210u, 0x8ec9200u, 0x10u, "frame generation's flip hook (m3b3c)"},
+    {0xa3eb6c0u, 0xa3477b8u, 8u, "frame generation's flip hook (m3b3c)"},
+    {0xa3ea780u, 0xa346878u, 8u, "the menu's controller hook (menu.inc)"},
+    {0x8f67550u, 0x8ec7540u, 0x10u, "the PSSR check (frame generation sets it)"},
+    {0xa3ea860u, 0xa346958u, 8u, "the PSSR check (frame generation sets it)"},
     /* v0.6: no longer the code cave - frame generation's own code goes around the entries written here (cave.inc) */
-    {VA_APPLY_SLOT, 8u, "the upscaler hook (mvview)"},
-    {VA_APPLY_SLOT_PSSR, 8u, "the upscaler hook (mvview)"},
-    {0x2afbfc0u, 0x100u, "the upscaler the motion vectors come from"},
-    {0x62e8200u, 0xe00u, "the upscaler the motion vectors come from"},
-    {0x62eae60u, 0x800u, "the upscaler the motion vectors come from"},
-    {0xa3eb360u, 0x10u, "the early snapshot's hooks on the PSSR library (mvfg.inc)"},
-    {0xe7c5500u, VA_EBOOT_END - 0xe7c5500u, "frame generation's shared data"},
+    {0xa34c4e0u + 13u * 8u, 0xa2a85d0u + 13u * 8u, 8u, "the upscaler hook (mvview)"},
+    {0xa34c440u + 13u * 8u, 0xa2a8530u + 13u * 8u, 8u, "the upscaler hook (mvview)"},
+    {0x2afbfc0u, 0x299add0u, 0x100u, "the upscaler the motion vectors come from"},
+    {0x62e8200u, 0x61f6d20u, 0xe00u, "the upscaler the motion vectors come from"},
+    {0x62eae60u, 0x61f9980u, 0x800u, "the upscaler the motion vectors come from"},
+    {0xa3eb360u, 0xa347458u, 0x10u, "the early snapshot's hooks on the PSSR library (mvfg.inc)"},
+    /* the published inputs, then all of the .bss tail (vi_addr.h): in 01.002.001 the two meet */
+    {VI_PUB_002, VI_PUB_003, VI_PUB_LEN, "frame generation's shared data"},
+    {VI_PUB_002 + VI_PUB_LEN, VI_TAIL_FIRST - VI_TAIL_SHIFT, VI_EBOOT_END_002 - VI_PUB_002 - VI_PUB_LEN,
+     "frame generation's shared data"},
 };
+#define UP_KEEP_VA(s) VI_A(UP_KEEP[s].va2, UP_KEEP[s].va3)
 static int up_overlaps(uint32_t a, uint32_t alen, uint32_t b, uint32_t blen) {
     return a < b + blen && b < a + alen;
 }
@@ -94,25 +99,25 @@ static int up_test_gate = 1;
 static int up_game_is_ours(pid_t pid, uintptr_t base, char *why, size_t cap) {
     (void)pid, (void)base;
     if (!up_test_gate)
-        snprintf(why, cap, "the game's code is not " UP_APPVER "'s (host test)");
+        snprintf(why, cap, "the game's code is not %s's (host test)", UP_APPVER);
     return up_test_gate;
 }
 #else
 static int up_game_is_ours(pid_t pid, uintptr_t base, char *why, size_t cap) {
     static uint8_t buf[0x1000];
-    for (size_t r = 0; r < sizeof(FP_REGIONS) / sizeof(FP_REGIONS[0]); r++) {
-        if (FP_REGIONS[r].va == 0x8f67550u)
+    for (size_t r = 0; r < FP_NREG; r++) {
+        if (FPV_VA(r) == FPV_PSSR_VA)
             continue;
-        const uint32_t n = FP_REGIONS[r].len;
-        if (n > sizeof(buf) || rd(pid, base + FP_REGIONS[r].va, buf, n) != 0) {
-            snprintf(why, cap, "the game's code at %#x cannot be read", FP_REGIONS[r].va);
+        const uint32_t n = FPV_LEN(r);
+        if (n > sizeof(buf) || rd(pid, base + FPV_VA(r), buf, n) != 0) {
+            snprintf(why, cap, "the game's code at %#x cannot be read", FPV_VA(r));
             return 0;
         }
         uint64_t h = 0xcbf29ce484222325ull;
         for (uint32_t i = 0; i < n; i++)
             h = (h ^ buf[i]) * 0x100000001b3ull;
-        if (h != FP_REGION_FNV[r]) {
-            snprintf(why, cap, "the game's code is not " UP_APPVER "'s (it differs at %#x)", FP_REGIONS[r].va);
+        if (h != FPV_FNV(r)) {
+            snprintf(why, cap, "the game's code is not %s's (it differs at %#x)", UP_APPVER, FPV_VA(r));
             return 0;
         }
     }
@@ -128,7 +133,8 @@ static int up_game_is_ours(pid_t pid, uintptr_t base, char *why, size_t cap) {
 #ifndef UP_ALLOW_WEATHER
 #define UP_ALLOW_WEATHER VIVR_DIR "ps5-fg-allow-weather-fix"
 #endif
-#define UP_WEATHER_HOOK 0x0191bf25u /* XML address of its hook site (a 7-byte cmp turned into a jmp) */
+/* XML address of its hook site (a 7-byte cmp turned into a jmp); 01.003.001's as FGNG 1.0.1 has it */
+#define UP_WEATHER_HOOK VI_A(0x0191bf25u, 0x018cb4ceu)
 #define UP_CRASH_WHY "crashes the game with frame generation" /* the menu: "Cannot be used: ..." fits one line */
 static int up_known_crash(const char *b, const struct xp_entry *e) {
     struct stat st;
@@ -295,7 +301,7 @@ static void up_load_file(const char *path, const char *shown) {
         else if (!e->nlines)
             snprintf(why, sizeof(why), "it has no lines");
         else if (e->appver[0] && strcmp(e->appver, UP_APPVER) != 0)
-            snprintf(why, sizeof(why), "made for version %s (this is " UP_APPVER ")", e->appver);
+            snprintf(why, sizeof(why), "made for version %s (this is %s)", e->appver, UP_APPVER);
         else if (e->appelf[0] && strcasecmp(e->appelf, "eboot.bin") != 0)
             snprintf(why, sizeof(why), "it patches %s, not eboot.bin", e->appelf);
         else if (up_known_crash(b, e))
@@ -638,13 +644,13 @@ static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
                 break;
             }
             for (size_t s = 0; s < sizeof(UP_KEEP) / sizeof(UP_KEEP[0]) && !u->why[0]; s++)
-                if (up_overlaps(va, l.len, UP_KEEP[s].va, UP_KEEP[s].len))
+                if (up_overlaps(va, l.len, UP_KEEP_VA(s), UP_KEEP[s].len))
                     snprintf(u->why, sizeof(u->why), "line %d (%#x) would change %s", line + 1, l.addr, UP_KEEP[s].what);
             for (int i = 0; i < GP_COUNT && !u->why[0]; i++)
-                for (uint32_t j = 0; gp_want[i] && j < GP_PATCHES[i].nlines && !u->why[0]; j++)
-                    if (up_overlaps(l.addr, l.len, GP_PATCHES[i].lines[j].addr, GP_PATCHES[i].lines[j].len))
+                for (uint32_t j = 0; gp_want[i] && j < GP_TAB[i].nlines && !u->why[0]; j++)
+                    if (up_overlaps(l.addr, l.len, GP_TAB[i].lines[j].addr, GP_TAB[i].lines[j].len))
                         snprintf(u->why, sizeof(u->why), "line %d (%#x) overlaps the built-in \"%s\" (on)", line + 1,
-                                 l.addr, GP_PATCHES[i].name);
+                                 l.addr, GP_TAB[i].name);
             for (int i = 0; i < ndone && !u->why[0]; i++)
                 if (up_overlaps(va, l.len, done[i].va, done[i].len)) {
                     char w[sizeof(u->why)]; /* the other entry's name is in up_ents too */

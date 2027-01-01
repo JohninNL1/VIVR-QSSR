@@ -456,7 +456,7 @@ static void blk_stage(blk_kind kind); /* vr.inc */
 static inline void blk_stage(blk_kind) {}
 #endif
 
-#define GT_STEP ((const volatile uint32_t *)(uintptr_t)0x0afab4a0ull) /* the game's frame step (data, RW segment) */
+#define GT_STEP ((const volatile uint32_t *)(uintptr_t)VI_A(0x0afab4a0ull, 0x0af01fe0ull)) /* the game's frame step (data, RW segment) */
 #define GT_STEP_STOCK 0x3d088889u   /* 1/30 s: as shipped */
 #define GT_STEP_PATCHED 0x39aec33eu /* what every frame-rate patch writes there (game_patches.h, the XML's) */
 

@@ -145,8 +145,7 @@ static int run(const char *title, int *seen) {
     say("installed %s version %s\n", title, vi_build_name(build));
     if (!disable && !vi_has_vr_profile(build)) {
         sqlite3_close(db);
-        toast(build == VI_003 ? "VR enable: 01.003.001 detected. No VR profile yet. Unchanged."
-                              : "VR enable: unknown VI version. Unchanged.");
+        toast("VR enable: unknown VI version. Unchanged.");
         return 1;
     }
     say("before: %d row(s), %d with the bit, attribute3 = 0x%llx\n", rows, with_bit, (unsigned long long)val);

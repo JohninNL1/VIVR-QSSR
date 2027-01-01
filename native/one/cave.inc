@@ -40,7 +40,7 @@ static void cl_run_who(uint32_t va, uint32_t len, char *who, size_t cap, char *n
         return;
     }
     for (size_t k = 0; k < CL_NKNOWN; k++)
-        if (CL_KNOWN[k].va < va + len && CL_KNOWN[k].va + CL_KNOWN[k].len > va) {
+        if (CL_KNOWN_VA(k) < va + len && CL_KNOWN_VA(k) + CL_KNOWN[k].len > va) {
             snprintf(name, ncap, "%s", CL_KNOWN[k].who);
             snprintf(who, cap, "%s (VI-Patch's payload, or a patch XML entry with the same code)", CL_KNOWN[k].who);
             return;
@@ -62,7 +62,7 @@ static void cl_why_add(const char *name, int *n) {
 static int one_cave_compute(pid_t pid, uintptr_t base) {
     if (g_cl_pid == (int)pid)
         return g_cl_ok;
-    static uint8_t area[CL_HI - CL_LO];
+    static uint8_t area[CL_LEN];
     if (rd(pid, base + CL_LO, area, sizeof(area)) != 0)
         return 0;
     g_cl_pid = (int)pid;
@@ -90,12 +90,12 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
     {
         struct stat st;
         if (stat(VIVR_DIR "ps5-fg-test-cavemove", &st) == 0 && ne < CL_MAX_EXTRA) {
-            extra[ne].va = 0x8f6a000u, extra[ne].len = 0x40u, ne++;
+            extra[ne].va = VI_PAD(0x8f6a000u), extra[ne].len = 0x40u, ne++;
             out("code area: TEST " VIVR_DIR "ps5-fg-test-cavemove - the launch hook's usual place counts as taken\n");
         }
     }
-    g_cl[0] = (struct cl_piece){"the launch hook (m2inj)", 0x8f6a000u, one_reghook_len(), 0};
-    g_cl[1] = (struct cl_piece){"the module loader (m3b3c)", 0x8f6b000u, one_threadblob_len(), 0};
+    g_cl[0] = (struct cl_piece){"the launch hook (m2inj)", VI_PAD(0x8f6a000u), one_reghook_len(), 0};
+    g_cl[1] = (struct cl_piece){"the module loader (m3b3c)", VI_PAD(0x8f6b000u), one_threadblob_len(), 0};
     g_cl[2] = (struct cl_piece){"the world-wait counters", VA_STUB, CL_STUBS_LEN, 0};
     g_cl[3] = (struct cl_piece){"the VR camera stub", VR_CAM_STUB_PREF, VR_CAM_STUB_LEN, 0};
     /* what already uses the padding: the used runs as fwprobe reports them, each with what wrote it */

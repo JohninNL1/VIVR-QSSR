@@ -18,7 +18,9 @@
 #include <string.h>
 #include <sys/mman.h>
 
+#define VI_ADDR_SHARED /* the version is one variable for this file and both reghooks (vi_addr.h) */
 #include "../reg_shared.h"
+int g_vi_003 = 0;
 #include "../fw_profiles.h"
 
 /* both reghook builds read their struct from here (the test's sp()) */
@@ -130,6 +132,8 @@ static void arm(uint64_t fn_alloc2, uint64_t got_val, uint32_t mod_mem_type) {
     s->fn_alloc2 = fn_alloc2;
     s->got2 = (uint64_t)(uintptr_t)g_got2_p;
     s->hook2_addr = HOOK2_ADDR;
+    s->eboot_base = eboot_base();
+    s->eboot_end = eboot_base() + REG_VA_EBOOT_END;
     s->want_expand = 1;
     s->nbuf = 4;
     s->buf_bytes = 33423360ULL;
@@ -203,7 +207,9 @@ static void same_as_old(const char *name, uint64_t fn_alloc2, uint64_t got_val, 
     CHECK(same, "%s: old/new differ\n--- old:\n%s--- new:\n%s", name, a.log, b.log);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    g_vi_003 = argc > 1 && strcmp(argv[1], "01.003.001") == 0;
+    printf("the game: %s\n", g_vi_003 ? "01.003.001" : "01.002.001");
     void *m = mmap((void *)(uintptr_t)UINT64_C(0x600000000000), 4096, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (m == MAP_FAILED)
@@ -223,6 +229,11 @@ int main(void) {
     CHECK(fw_profile_for(0x11600005u) == &FW_PROFILES[1], "11.60 with a low-word revision");
     CHECK(fw_profile_for(0x12000000u) == &FW_GENERIC, "12.00 (no row) runs with the generic recipe");
     CHECK(fw_profile_for(0x11200005u) == &FW_GENERIC, "11.20 (no row, low-word revision) runs with the generic recipe");
+    if (VI_IS_003) {
+        CHECK(!FW_SDK_IS_STOCK(UINT64_C(0x0400003109040001)), "01.003.001: the SDK word of a 4.00 backport");
+        CHECK(FW_SDK_IS_STOCK(UINT64_C(0x0c00000000000001)), "01.003.001: a current SDK word");
+    } else
+        CHECK(!FW_SDK_IS_STOCK(UINT64_C(0x0400003109040001)), "01.002.001: only the known word is the stock one");
     const struct fw_profile *p1360 = fw_profile_for(0x13600000u);
     CHECK(p1360 && p1360->fw == 0x13600000u && p1360->want_mod_region == 0 &&
               p1360->alloc2_fallback == UINT64_C(0x800299610),

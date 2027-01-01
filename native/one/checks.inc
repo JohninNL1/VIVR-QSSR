@@ -17,6 +17,22 @@
  *  tester_dll_ok (ONE_TESTER builds, which carry no Lossless.dll): the player's own Lossless.dll must be in
  *    /data/vivr/ps5-lsfg and be the version this was built and tested with. */
 #include "fingerprint.h"
+#include "fingerprint_003.h"
+#define FP_NREG (sizeof(FP_REGIONS) / sizeof(FP_REGIONS[0]))
+#define FP_NTH (sizeof(FP_TILEHEAP_SITES) / sizeof(FP_TILEHEAP_SITES[0]))
+_Static_assert(FP_NREG == sizeof(FP3_REGIONS) / sizeof(FP3_REGIONS[0]) &&
+                   FP_NTH == sizeof(FP3_TILEHEAP_SITES) / sizeof(FP3_TILEHEAP_SITES[0]),
+               "both versions' fingerprints go by the same indices");
+/* this game's (VI_IS_003: vi_addr.h) */
+#define FPV_VA(r) VI_A(FP_REGIONS[r].va, FP3_REGIONS[r].va)
+#define FPV_LEN(r) VI_A(FP_REGIONS[r].len, FP3_REGIONS[r].len)
+#define FPV_FNV(r) VI_A(FP_REGION_FNV[r], FP3_REGION_FNV[r])
+#define FPV_HASH VI_A(FP_HASH, FP3_HASH)
+#define FPV_PSSR_VA VI_A(FP_PSSR_VA, FP3_PSSR_VA)
+#define FPV_PSSR_ORIG VI_A(FP_PSSR_ORIG_HEAD, FP3_PSSR_ORIG_HEAD)
+#define FPV_PSSR_OFF VI_A(FP_PSSR_OFF_HEAD, FP3_PSSR_OFF_HEAD)
+#define FPV_PSSR_FLAG_VA VI_A(FP_PSSR_FLAG_VA, FP3_PSSR_FLAG_VA)
+#define FPV_TILEHEAP(i) VI_A(FP_TILEHEAP_SITES[i], FP3_TILEHEAP_SITES[i])
 #include <sys/stat.h>
 #include "../vivr_dir.h"
 #if ONE_DIAG
@@ -43,21 +59,20 @@ static int g_gp_vr = 0;
 static int g_gp_qssr_headroom;
 #define QSSR_HEADROOM_SHRINK (UINT64_C(64) << 20)
 
-/* vi_identify already selected the 01.002.001 profile before patching.
+/* vi_identify already selected the version (VI_IS_003) before patching.
  * Keep the original loader's independent site and allocation checks. */
 int one_verify_game(int pid, uintptr_t base, int native);
 int one_verify_game(int pid, uintptr_t base, int native) {
     static uint8_t buf[0x1000];
-    const size_t NREG = sizeof(FP_REGIONS) / sizeof(FP_REGIONS[0]);
     uint64_t h = 0xcbf29ce484222325ull;
     int mismatch = 0;
 #if ONE_DIAG
     uint32_t cum = 0; /* offset into FP_BYTES */
 #endif
-    for (size_t r = 0; r < NREG; r++) {
-        const uint32_t n = FP_REGIONS[r].len; /* every region fits in one buf (<= 0xe00) */
-        if (n > sizeof(buf) || rd((pid_t)pid, base + FP_REGIONS[r].va, buf, n) != 0) {
-            out("game check: could not read the game's code at %#x\n", FP_REGIONS[r].va);
+    for (size_t r = 0; r < FP_NREG; r++) {
+        const uint32_t n = FPV_LEN(r); /* every region fits in one buf (<= 0xe00) */
+        if (n > sizeof(buf) || rd((pid_t)pid, base + FPV_VA(r), buf, n) != 0) {
+            out("game check: could not read the game's code at %#x\n", FPV_VA(r));
             return 0;
         }
         uint64_t rh = 0xcbf29ce484222325ull;
@@ -65,11 +80,13 @@ int one_verify_game(int pid, uintptr_t base, int native) {
             rh = (rh ^ buf[i]) * 0x100000001b3ull;
             h = (h ^ buf[i]) * 0x100000001b3ull;
         }
-        if (rh != FP_REGION_FNV[r]) {
+        if (rh != FPV_FNV(r)) {
             mismatch++;
-            out("game check: region %u at %#x (+%#x) differs\n", (unsigned)r, FP_REGIONS[r].va, n);
+            out("game check: region %u at %#x (+%#x) differs\n", (unsigned)r, FPV_VA(r), n);
 #if ONE_DIAG
             uint32_t d = 0;
+            if (VI_IS_003) /* FP_BYTES is 01.002.001's */
+                continue;
             while (d < n && buf[d] == FP_BYTES[cum + d])
                 d++;
             char exp[49], act[49];
@@ -89,12 +106,12 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     uint64_t magic = 0;
     const int resident = rd((pid_t)pid, base + VA_REG_DATA, &magic, sizeof(magic)) == 0 && magic == REG_MAGIC;
     const int cave_ok = !resident && one_cave_compute((pid_t)pid, base);
-    const int fp_ok = h == FP_HASH && mismatch == 0;
+    const int fp_ok = mismatch == 0 && h == FPV_HASH;
     uint64_t pssr = 0;
-    const int pssr_read = rd((pid_t)pid, base + FP_PSSR_VA, &pssr, 8) == 0;
+    const int pssr_read = rd((pid_t)pid, base + FPV_PSSR_VA, &pssr, 8) == 0;
     uint64_t pssr_flag = 0;
-    const int flag_ok = rd((pid_t)pid, base + FP_PSSR_FLAG_VA, &pssr_flag, 8) == 0 && (pssr_flag & 0xfe) == 0;
-    enum { NTH = sizeof(FP_TILEHEAP_SITES) / sizeof(FP_TILEHEAP_SITES[0]) };
+    const int flag_ok = rd((pid_t)pid, base + FPV_PSSR_FLAG_VA, &pssr_flag, 8) == 0 && (pssr_flag & 0xfe) == 0;
+    enum { NTH = FP_NTH };
     const uint64_t th_small = (uint64_t)(TILEHEAP_ORIG - TILEHEAP_SHRINK);
     /* pro mode shrinks further (below); the lowest size it can ask for, accepted as already made */
     const uint64_t th_floor = th_small - ((uint64_t)PRO_SHRINK_MAX_MIB << 20);
@@ -102,15 +119,15 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     /* every site the same size, the game's own or smaller (the "GPU memory -1 GiB" patch, or our own shrink) */
     int th_ok = 1;
     for (size_t i = 0; i < NTH; i++)
-        th_ok = th_ok && rd((pid_t)pid, base + FP_TILEHEAP_SITES[i], &th[i], 8) == 0 && th[i] == th[0] &&
+        th_ok = th_ok && rd((pid_t)pid, base + FPV_TILEHEAP(i), &th[i], 8) == 0 && th[i] == th[0] &&
                 th[i] <= (uint64_t)TILEHEAP_ORIG && th[i] >= th_floor;
-    out("game check: code fingerprint %016lx (expected %016lx), %d region(s) differ, code area %s, PSSR stub %s "
+    out("game check: %s, code fingerprint %016lx (expected %016lx), %d region(s) differ, code area %s, PSSR stub %s "
         "(answer %s), TileHeap %s%ld MiB\n",
-        (unsigned long)h, (unsigned long)FP_HASH, mismatch,
+        vi_build_name(VI_IS_003 ? VI_003 : VI_002), (unsigned long)h, (unsigned long)FPV_HASH, mismatch,
         resident ? "ALREADY HOLDS frame generation" : cave_ok ? "has room for ours" : "has NO ROOM for ours",
         !pssr_read                  ? "UNKNOWN"
-        : pssr == FP_PSSR_OFF_HEAD  ? "off"
-        : pssr == FP_PSSR_ORIG_HEAD ? "the game's own"
+        : pssr == FPV_PSSR_OFF  ? "off"
+        : pssr == FPV_PSSR_ORIG ? "the game's own"
                                     : "UNEXPECTED",
         !flag_ok ? "UNKNOWN" : pssr_flag & 1 ? "PSSR, cached" : "none cached", th_ok ? "" : "UNKNOWN ",
         (long)(th[0] >> 20));
@@ -132,7 +149,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
      * and shrinks the TileHeap below, so those sites must hold values we know, even in a diagnostic build. The game's
      * own PSSR stub is accepted only there: on every other profile PSSR stays the launch-time patches' business
      * (patches.inc: PSSR off, or /data/vivr/ps5-fg-keep-pssr with GPU memory -1 GiB) and nothing below runs. */
-    if (native && !(pssr_read && (pssr == FP_PSSR_OFF_HEAD || pssr == FP_PSSR_ORIG_HEAD) && flag_ok && th_ok)) {
+    if (native && !(pssr_read && (pssr == FPV_PSSR_OFF || pssr == FPV_PSSR_ORIG) && flag_ok && th_ok)) {
         out("game check: 13.60 with the game's own eboot, but the PSSR stub, its cached answer or the TileHeap size is "
             "not as expected -> refusing\n");
         return 0;
@@ -158,7 +175,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
      * 5212 MiB block, the game gone after start-up step 7. The TileHeap's peak use in the world is ~4.2 GiB (the
      * pro-mode note below); the native recipe runs PSSR kept at 4060. */
     if (!native && g_gp_vr) {
-        const int vr_kept = g_gp_keep_pssr && pssr_read && pssr == FP_PSSR_ORIG_HEAD;
+        const int vr_kept = g_gp_keep_pssr && pssr_read && pssr == FPV_PSSR_ORIG;
         const uint64_t vr_th = th_small - (vr_kept ? (uint64_t)PSSR_SHRINK_DEFAULT_MIB << 20 :
                                            g_gp_qssr_headroom ? QSSR_HEADROOM_SHRINK : 0);
         if (!th_ok) {
@@ -168,7 +185,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
             uintptr_t th_at[NTH];
             uint64_t th_val[NTH];
             for (size_t i = 0; i < NTH; i++) {
-                th_at[i] = base + FP_TILEHEAP_SITES[i];
+                th_at[i] = base + FPV_TILEHEAP(i);
                 th_val[i] = vr_th;
             }
             int done = set_ptrs((pid_t)pid, NTH, th_at, th_val, th, th) == 0;
@@ -191,15 +208,15 @@ int one_verify_game(int pid, uintptr_t base, int native) {
      * further than the "GPU memory -1 GiB" patch main switches on for it, which the check above accepts as a start).
      * After idarius's c795080 (#26 review). */
     struct stat ks;
-    const int kept = g_gp_keep_pssr && pssr == FP_PSSR_ORIG_HEAD;
+    const int kept = g_gp_keep_pssr && pssr == FPV_PSSR_ORIG;
     /* pro mode (patches.inc): the stub and its cached answer are the game's "is this a Pro" for every Pro feature;
      * PSSR alone is out by the launch-time "pro-mode" patch, so both stay as they are - only if that patch is really in
      * (else PSSR would be live under frame generation): the PSSR resolver's "or byte [rbx],0x10" is a nop */
     static const uint8_t PRO_NOP[3] = {0x0f, 0x1f, 0x00};
     uint8_t pro_now[3] = {0};
-    const int pro = !kept && pssr == FP_PSSR_ORIG_HEAD && stat(VIVR_DIR "ps5-fg-patch-pro-mode", &ks) == 0 &&
+    const int pro = !kept && pssr == FPV_PSSR_ORIG && stat(VIVR_DIR "ps5-fg-patch-pro-mode", &ks) == 0 &&
                     !g_gp_keep_pssr &&
-                    rd((pid_t)pid, base + 0x62e5f1au, pro_now, sizeof(pro_now)) == 0 &&
+                    rd((pid_t)pid, base + VI_A(0x62e5f1au, 0x61f4a3au), pro_now, sizeof(pro_now)) == 0 &&
                     memcmp(pro_now, PRO_NOP, sizeof(PRO_NOP)) == 0;
     /* pro mode takes ~1.1 GiB more direct memory than base (console 2026-12-09: 128 MiB free at VR start against
      * 1210, and the headset's 96 MiB reprojection buffer failed), so the TileHeap gives more back: the number in the
@@ -225,19 +242,19 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     uintptr_t at[2 + NTH];
     uint64_t val[2 + NTH], old[2 + NTH];
     size_t n = 0;
-    if (pssr == FP_PSSR_ORIG_HEAD && !kept && !pro) {
-        at[n] = base + FP_PSSR_VA;
+    if (pssr == FPV_PSSR_ORIG && !kept && !pro) {
+        at[n] = base + FPV_PSSR_VA;
         old[n] = pssr;
-        val[n++] = FP_PSSR_OFF_HEAD;
+        val[n++] = FPV_PSSR_OFF;
     }
     if ((pssr_flag & 1) && !kept && !pro) {
-        at[n] = base + FP_PSSR_FLAG_VA;
+        at[n] = base + FPV_PSSR_FLAG_VA;
         old[n] = pssr_flag;
         val[n++] = pssr_flag & ~UINT64_C(0xff);
     }
     for (size_t i = 0; i < NTH; i++)
         if (th[i] != th_target) {
-            at[n] = base + FP_TILEHEAP_SITES[i];
+            at[n] = base + FPV_TILEHEAP(i);
             old[n] = th[i];
             val[n++] = th_target;
         }

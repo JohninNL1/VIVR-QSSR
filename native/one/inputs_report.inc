@@ -4,12 +4,12 @@
  * where the game itself would fault - and logs the image descriptors it finds, among them the three images item 44
  * did not name (+0x10, +0x18, +0x20). Read-only; it writes nothing into the game. */
 #include "../vivr_dir.h"
-#define VA_PUB 0xe7c5500u
+#define VA_PUB VI_VA_PUB /* vi_addr.h */
 #define PUB_MAGIC 0x3142555056554d47ull /* "GMUVPUB1", as mvview.inc */
 struct pub_view {
     uint64_t magic, seq, calls, cuts, upscaler, in[22];
 };
-_Static_assert(VA_PUB + sizeof(struct pub_view) <= VA_REG_DATA, "the published inputs overlap reg_shared");
+_Static_assert(sizeof(struct pub_view) <= VI_PUB_LEN, "the published inputs are longer than their place (vi_addr.h)");
 
 static int plausible(uint64_t p) {
     return p >= 0x10000u && (p & 7u) == 0 && p < 0x0000800000000000ull;

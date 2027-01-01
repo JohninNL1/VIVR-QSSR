@@ -54,7 +54,7 @@ macOS or Linux, with Python 3.9+, a C++20 compiler and zlib installed, run
 python3 native/tools/prepare_qssr.py "$HOME/Downloads/libScePsmlMfsr2b.prx"
 ```
 
-The output is `dist/qssr-vi/data/vivr/libScePsmlMfsr2b.prx`. DEV.7 accepts trusted
+The output is `dist/qssr-vi/data/vivr/libScePsmlMfsr2b.prx`. DEV.8 accepts trusted
 plain ELF and unencrypted, uncompressed FSELF inputs, including the alpha.1 package.
 Use `--check` for a read-only export check. Run without it to create the VI package.
 The helper normalizes the SDK pair and compares the program headers and segment
@@ -144,6 +144,18 @@ python3 patches/make_xml.py --combine-verified patches/PPSA38500.xml native/one/
 This checks the archived entries only. Supply the matching decrypted 01.002.001 executable as the
 first argument in place of `--combine-verified` for any new or changed patch. See
 [game patches](docs/game-patches.md#dev6-version-checks).
+
+## Reproducing the 01.003.001 tables
+
+These are included too. With your own decrypted 01.003.001 executable, run
+
+```sh
+python3 patches/make_xml_003.py --eboot <eboot of 01.003.001> patches/01.003.001/PPSA38500.xml native/one/game_patches_003.h
+python3 native/tools/eboot_fingerprint.py --app 01.003.001 --elf <eboot of 01.003.001>
+```
+
+The first checks every original byte before it writes. Without `--eboot` it writes the same files unchecked. After a change to
+`native/m2r/reghook.c` or `reg_shared.h`, run `bash native/m2r/build.sh` before the payload build.
 
 ## Rebuilding the driver
 

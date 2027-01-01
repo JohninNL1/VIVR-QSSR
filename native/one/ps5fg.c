@@ -34,6 +34,7 @@
 #include <ps5/klog.h>
 #include <ps5/mdbg.h>
 
+#define VI_ADDR_SHARED /* vi_addr.h: the version is one variable for the payload's three parts, set by patches.inc */
 #include "reg_shared.h"
 #include "alloc_shared.h"
 #include "proc_write.h"
@@ -46,22 +47,26 @@ extern int m2inj_wait_launch_s; /* m2inj.c: seconds to wait for the launch, < 0 
 int m3b3c_main(void);
 
 #include "../vi_titles.h"
+int g_vi_003 = 0; /* vi_addr.h VI_IS_003: this game process is 01.003.001 (one_patch_game) */
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define VA_REG_DATA 0xe7c6000u            /* m2inj's reg_shared */
-#define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u)      /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
-#define VA_APPLY_ORIG 0x62eae60u
-#define VA_APPLY_SLOT_PSSR (0xa34c440u + 13u * 8u) /* PSSR upscaler's vtable, slot 13 = apply (mvview.inc) */
-#define VA_APPLY_ORIG_PSSR 0x62e6c60u
-#define VA_STUB 0x8f6af80u                         /* fallback counting stub in the cave's gap after the reghook blob (0x8f6a000 + 3877 bytes; m2r/build.sh checks it ends before here) */
-#define VA_STUB_PSSR 0x8f6afa0u                    /* PSSR counting stub in the cave's gap */
-#define VA_STUB_END 0x8f6b000u                     /* m3b3c's threadblob starts here */
-#define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
-#define VA_EBOOT_END 0xe7c8000u
+#define VA_REG_DATA VI_TAIL(0xe7c6000u)            /* m2inj's reg_shared */
+#define VA_APPLY_SLOT (VI_A(0xa34c4e0u, 0xa2a85d0u) + 13u * 8u)      /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
+#define VA_APPLY_ORIG VI_A(0x62eae60u, 0x61f9980u)
+#define VA_APPLY_SLOT_PSSR (VI_A(0xa34c440u, 0xa2a8530u) + 13u * 8u) /* PSSR upscaler's vtable, slot 13 = apply (mvview.inc) */
+#define VA_APPLY_ORIG_PSSR VI_A(0x62e6c60u, 0x61f5780u)
+#define VA_STUB_002 0x8f6af80u
+#define VA_STUB VI_PAD(VA_STUB_002)                         /* fallback counting stub in the cave's gap after the reghook blob (0x8f6a000 + 3877 bytes; m2r/build.sh checks it ends before here) */
+#define VA_STUB_PSSR_002 0x8f6afa0u
+#define VA_STUB_PSSR VI_PAD(VA_STUB_PSSR_002)                    /* PSSR counting stub in the cave's gap */
+#define VA_STUB_END_002 0x8f6b000u                     /* m3b3c's threadblob starts here */
+#define VA_ALLOC_DATA VI_TAIL(0xe7c7000u)          /* m3b3c's alloc_shared */
+#define VA_EBOOT_END VI_VA_EBOOT_END
 /* the stubs' call counter: in our own .bss between the published upscaler inputs and the VR camera slot. Not the
  * image's last 8 bytes: the PS Patch System's patches keep their data there (Weather cycle + menu, Prone, First person
  * FOV use 0xe7c7fe8..0xe7c7ffc), and their writes there kept the world wait from ever seeing the calls climb. */
-#define VA_COUNT 0xe7c5fe8u
-_Static_assert(0xe7c5500u + 0xd8u <= VA_COUNT && VR_VA_AIM_OK + 8u <= VA_COUNT && VA_COUNT + 8u <= VR_VA_CAM_SLOT,
+#define VA_COUNT_002 0xe7c5fe8u
+#define VA_COUNT VI_TAIL(VA_COUNT_002)
+_Static_assert(VR_VA_AIM_OK_002 + 8u <= VA_COUNT_002 && VA_COUNT_002 + 8u <= VR_VA_CAM_SLOT_002,
                "the world-wait counter is not between the aim hook's marker and the VR camera slot");
 #define LOG_PATH VIVR_DIR "ps5-fg-loader.txt"
 #define LOG_PREV VIVR_DIR "ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
@@ -105,9 +110,9 @@ _Static_assert(0xe7c5500u + 0xd8u <= VA_COUNT && VR_VA_AIM_OK + 8u <= VA_COUNT &
 #define WORLD_SAMPLES 10    /* in a row: 5 s of world */
 #define WORLD_MAX_S (30 * 60)
 
-_Static_assert(VA_COUNT + 8u <= VA_REG_DATA, "the stub counter overlaps reg_shared");
+_Static_assert(VA_COUNT_002 + 8u <= 0xe7c6000u, "the stub counter overlaps reg_shared");
 #define STUB_LEN 21u /* lock inc [counter] (8) + movabs r11, orig (10) + jmp r11 (3) */
-_Static_assert(VA_STUB + STUB_LEN <= VA_STUB_PSSR && VA_STUB_PSSR + STUB_LEN <= VA_STUB_END,
+_Static_assert(VA_STUB_002 + STUB_LEN <= VA_STUB_PSSR_002 && VA_STUB_PSSR_002 + STUB_LEN <= VA_STUB_END_002,
                "stubs do not fit the cave gap");
 
 typedef struct app_info {

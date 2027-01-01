@@ -4,6 +4,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "../vi_addr.h" /* VI_A(01.002.001, 01.003.001), VI_PAD, VI_TAIL */
+
 #define REG_MAGIC UINT64_C(0x6765526d46355350)       /* identifies our resident struct ("PS5FmReg") */
 #define REG_PLACEHOLDER UINT64_C(0x5a5a4d52425a5a5a) /* movabs immediate in reghook.c, patched to the struct address */
 /* The reghook runs at the game's startup RegisterBuffers2, where large direct allocations succeed
@@ -47,10 +49,10 @@
 
 /* The second allocator's GOT slot and its unresolved (lazy PLT) value, eboot-relative (PPSA38500).
  * Firmware-independent: these are offsets in the game, not in a system library. */
-#define REG_VA_GOT2 0xa3eb400u
-#define REG_VA_GOT2_LAZY 0x8f68c96u
-#define REG_VA_EBOOT_END 0xe7c8000u
-/* reg_shared sits at eboot+0xe7c6000 and alloc_shared at +0xe7c7000: only this much is ours. h2[] runs past
+#define REG_VA_GOT2 VI_A(0xa3eb400u, 0xa3474f8u)
+#define REG_VA_GOT2_LAZY VI_A(0x8f68c96u, 0x8ec8c86u)
+#define REG_VA_EBOOT_END VI_VA_EBOOT_END
+/* reg_shared sits at eboot+0xe7c6000 and alloc_shared at +0xe7c7000 (VI_TAIL): only this much is ours. h2[] runs past
  * that page if all 64 entries fill, so the hook stops logging at the last entry that fits. */
 #define REG_SHARED_PAGE 0x1000u
 /* VR step 3 (the game camera follows the head, VR-DESIGN.md §6): native/one writes, after the world check, a jump at
@@ -61,14 +63,16 @@
  * VR_CAM_STUB_PREF, past VI-Patch's Prone (0x8f6be60..0x8f6bf07) and No clothing (0x8f6bf10..0x8f6bf68), before its
  * FOV (0x8f6bfa8). The slot and marker are in the free .bss between the published upscaler inputs (mvview.inc
  * MV_PUB_ADDR 0xe7c5500, 0xd8 bytes) and reg_shared (0xe7c6000). */
-#define VR_VA_CAM_SITE 0xa784ccu   /* mov rax, [rbx+0x258] (7 bytes): the stack frame is complete, none of it used yet */
+#define VR_VA_CAM_SITE VI_A(0xa784ccu, 0x979b1cu)   /* mov rax, [rbx+0x258] (7 bytes): the stack frame is complete, none of it used yet */
 #define VR_CAM_SITE_LEN 7u
-#define VR_CAM_STUB_PREF 0x8f6bf70u
+#define VR_CAM_STUB_PREF VI_PAD(0x8f6bf70u)
 #define VR_CAM_STUB_LEN 86u /* the camera stub (28 bytes), the aim stub (VR_AIM_STUB_OFF), the look stub (VR_LOOK_STUB_OFF) */
-#define VR_VA_CAM_SLOT 0xe7c5ff0u
-#define VR_VA_CAM_OK 0xe7c5ff8u
+#define VR_VA_CAM_SLOT_002 0xe7c5ff0u
+#define VR_VA_CAM_OK_002 0xe7c5ff8u
+#define VR_VA_CAM_SLOT VI_TAIL(VR_VA_CAM_SLOT_002)
+#define VR_VA_CAM_OK VI_TAIL(VR_VA_CAM_OK_002)
 #define VR_CAM_OK_MAGIC UINT64_C(0x314b4f4d41435256) /* "VRCAMOK1" */
-_Static_assert(0xe7c5500u + 0xd8u <= VR_VA_CAM_SLOT && VR_VA_CAM_OK + 8u <= 0xe7c6000u,
+_Static_assert(VI_TAIL_FIRST <= VR_VA_CAM_SLOT_002 && VR_VA_CAM_OK_002 + 8u <= 0xe7c6000u,
                "the camera hook's slot and marker are not between the published inputs and reg_shared");
 /* VR step 3b (aim follows the head): the camera system publishes its frame (GAME 0xd826970: rows right, forward, up,
  * position; aiming, the weapon, the crosshair and the camera-to-viewport function read it) at VR_VA_AIM_SITE, a call of
@@ -83,14 +87,16 @@ _Static_assert(0xe7c5500u + 0xd8u <= VR_VA_CAM_SLOT && VR_VA_CAM_OK + 8u <= 0xe7
  *   A+23  ret                            c3
  * The registers after the call are the setter's to change, so the module's hook is a plain function. VR_VA_AIM_OK
  * holds VR_AIM_OK_MAGIC once the site is in. */
-#define VR_VA_AIM_SITE 0x4726d54u /* call 0xa77140 (e8 e7 03 35 fc) */
+#define VR_VA_AIM_SITE VI_A(0x4726d54u, 0x45d6116u) /* call 0xa77140 (e8 e7 03 35 fc) / 0x9782b0 (e8 95 21 3a fc) */
 #define VR_AIM_SITE_LEN 5u
-#define VR_AIM_SETTER 0xa77140u
+#define VR_AIM_SETTER VI_A(0xa77140u, 0x9782b0u)
 #define VR_AIM_STUB_OFF 28u
-#define VR_VA_AIM_SLOT 0xe7c5fd8u
-#define VR_VA_AIM_OK 0xe7c5fe0u
+#define VR_VA_AIM_SLOT_002 0xe7c5fd8u
+#define VR_VA_AIM_OK_002 0xe7c5fe0u
+#define VR_VA_AIM_SLOT VI_TAIL(VR_VA_AIM_SLOT_002)
+#define VR_VA_AIM_OK VI_TAIL(VR_VA_AIM_OK_002)
 #define VR_AIM_OK_MAGIC UINT64_C(0x314b4f4d49415256) /* "VRAIMOK1" */
-_Static_assert(0xe7c5500u + 0xd8u <= VR_VA_AIM_SLOT && VR_VA_AIM_OK + 8u <= VR_VA_CAM_SLOT,
+_Static_assert(VI_TAIL_FIRST <= VR_VA_AIM_SLOT_002 && VR_VA_AIM_OK_002 + 8u <= VR_VA_CAM_SLOT_002,
                "the aim hook's slot and marker are not between the published inputs and the camera slot");
 /* VR step 3c (the game itself turns with the head): camLookAroundHelper::Update (0x4b96dc0) finishes the frame's look
  * delta at VR_VA_LOOK_SITE ([rbx]: x = heading, y = pitch, radians, + = left / up; rbx = the helper; xmm0-2 dead after;
@@ -102,13 +108,15 @@ _Static_assert(0xe7c5500u + 0xd8u <= VR_VA_AIM_SLOT && VR_VA_AIM_OK + 8u <= VR_V
  *   L+23  jmp qword [rip -> slot]        ff 25 rel32           the module's vr_look_entry (returns to site + 13)
  *   L+29  jmp site+13                    e9 rel32
  * and the site: jmp L, then 8 nops. VR_VA_LOOK_OK holds VR_LOOK_OK_MAGIC once it is in. */
-#define VR_VA_LOOK_SITE 0x4b97483u
+#define VR_VA_LOOK_SITE VI_A(0x4b97483u, 0x4a5d113u)
 #define VR_LOOK_SITE_LEN 13u
 #define VR_LOOK_STUB_OFF 52u
-#define VR_VA_LOOK_SLOT 0xe7c5fc8u
-#define VR_VA_LOOK_OK 0xe7c5fd0u
+#define VR_VA_LOOK_SLOT_002 0xe7c5fc8u
+#define VR_VA_LOOK_OK_002 0xe7c5fd0u
+#define VR_VA_LOOK_SLOT VI_TAIL(VR_VA_LOOK_SLOT_002)
+#define VR_VA_LOOK_OK VI_TAIL(VR_VA_LOOK_OK_002)
 #define VR_LOOK_OK_MAGIC UINT64_C(0x314b4f4b4f4f4c56) /* "VLOOKOK1" */
-_Static_assert(0xe7c5500u + 0xd8u <= VR_VA_LOOK_SLOT && VR_VA_LOOK_OK + 8u <= VR_VA_AIM_SLOT,
+_Static_assert(VI_TAIL_FIRST <= VR_VA_LOOK_SLOT_002 && VR_VA_LOOK_OK_002 + 8u <= VR_VA_AIM_SLOT_002,
                "the look hook's slot and marker are not between the published inputs and the aim slot");
 /* hook2's fixed offset in the reghook blob (reghook.ld places it, build.sh checks it, m2inj arms cave + this).
  * 0xC80, not the original 0xC00: reg_entry grew past 0xC00 with clang 21 (3082 bytes); hook2 (677) still ends
@@ -207,6 +215,7 @@ struct reg_shared {
     uint64_t buf_mem_type;
     uint64_t pool_mem_type;
     int64_t tileheap_bytes;
+    uint64_t eboot_base, eboot_end; /* the game image (runtime addresses, m2inj): the blob does not know the version */
     struct h2_ent {
         uint64_t size, start, end, phys;
         int32_t type;

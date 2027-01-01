@@ -278,7 +278,8 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 - A **PS5 on firmware 13.60** (the headset library's offsets are 13.60's — other firmware will not work). Tested on a
   **PS5 Pro**; a base PS5 is supported but untested.
 - A **jailbreak with kstuff** and an ELF loader.
-- The game at **version 01.002.001** with its own eboot.
+- The game at **version 01.002.001** with its own eboot, or 01.003.001 since v0.3.1-dev.8
+  ([not tested on a console yet](vi-01.003.001.md)).
 - A **PS VR2**, connected and set up, for the VR part.
 - Optional: your own `Lossless.dll` (Lossless Scaling 3.2.2.0), only for the LSFG generator on the TV. VR and the
   default generator need none — it is never included here.

@@ -7,9 +7,9 @@ For AI coding agents (and people) helping someone install, operate, debug or cha
 ## What this is
 
 A payload for a **jailbroken PS5 on firmware 13.60** (tested on a PS5 Pro) that adds frame generation (from
-[Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)) and **PS VR2 output** to the game PPSA38500 **v01.002.001**.
-Every game address and every system-library offset in the code is for that game version and that firmware. Other
-versions need new addresses: never "try" this on another version.
+[Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)) and **PS VR2 output** to the game PPSA38500 **v01.002.001**
+and **v01.003.001** (the second not yet run on a console). Every game address and every system-library offset in the code
+is for those game versions and that firmware. Other versions need new addresses: never "try" this on another version.
 
 Runtime pieces, in the order they run:
 
@@ -84,6 +84,11 @@ repo root, with the BUILD.md environment exported:
   `vrstereo.comp`). A new game patch also gets its findings in `docs/game-patches.md`: the symptom, the evidence,
   the bytes and risk, and what was ruled out.
 - Host tests: `native/one/tests/run_*.sh`.
+
+- **Two game versions, one payload.** Write a game address as `VI_A(01.002.001, 01.003.001)` (`native/vi_addr.h`; `VI_PAD`
+  for the code padding, `VI_TAIL` for our words at the end of `.bss`), never as a bare number, and never in a static
+  initialiser. A patch goes into `make_xml.py` and `make_xml_003.py`, at the same index. If the second address is not
+  known, turn that feature off with `VI_IS_003`; don't guess. Sources and open points: `docs/vi-01.003.001.md`.
 
 ## Install and operate
 

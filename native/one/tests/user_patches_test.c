@@ -16,9 +16,8 @@
 
 /* what ps5fg.c gives user_patches.inc */
 #define TITLE_ID "PPSA38500"
-#define VA_EBOOT_END 0xe7c8000u
-#define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u)
-#define VA_APPLY_SLOT_PSSR (0xa34c440u + 13u * 8u)
+#include "../../vi_addr.h" /* g_vi_003: main sets it, and everything below follows */
+#define VA_EBOOT_END VI_VA_EBOOT_END
 #define GP_BASE 0x400000u
 static char g_out[1 << 16];
 static void out(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -66,7 +65,10 @@ static char g_dir[256], g_psp[300], g_psp_set[300], g_ours[300], g_list[300], g_
 #define UP_LIST g_list
 #define UP_FLAG_PREFIX g_flag
 #include "../fingerprint.h"
+#include "../fingerprint_003.h"
 #include "../game_patches.h"
+#include "../game_patches_003.h"
+#define GP_TAB (VI_IS_003 ? GP_PATCHES_003 : GP_PATCHES)
 #include "../user_patches.inc"
 /* the loader's own (patches.inc), not this test's: used here so -Werror passes */
 __attribute__((unused)) static int (*const g_psp_forces_120hz)(void) = up_psp_forces_120hz;
@@ -95,11 +97,24 @@ static char *slurp(const char *path, size_t *len) {
     fclose(f);
     return b;
 }
+/* the test files below are written for 01.002.001; for 01.003.001 its version and the addresses that are the game's own
+ * (not just any place in the image) change as they go to disk */
+static const char *const V3[][2] = {
+    {"01.002.001", "01.003.001"}, {"0x045ec831", "0x0449e2a1"}, {"0x04373ef3", "0x0411dda6"},
+    {"0x0afab4a0", "0x0af01fe0"}, {"0x0936a400", "0x092ca400"}, {"0x0191bf25", "0x018cb4ce"},
+};
 static void put(const char *path, const char *text) {
+    char *t = strdup(text);
+    for (size_t k = 0; VI_IS_003 && k < sizeof(V3) / sizeof(V3[0]); k++)
+        for (char *s = t; (s = strstr(s, V3[k][0])) != NULL;)
+            memcpy(s, V3[k][1], strlen(V3[k][1]));
     FILE *f = fopen(path, "wb");
-    fputs(text, f);
+    fputs(t, f);
     fclose(f);
+    free(t);
 }
+#define A_FPS1 VI_A(0x045ec831u, 0x0449e2a1u) /* 60 FPS's first line, and its frame step */
+#define A_STEP VI_A(0x0afab4a0u, 0x0af01fe0u)
 
 /* ---- the parser ---- */
 static void test_repo_xml(const char *path) {
@@ -117,7 +132,7 @@ static void test_repo_xml(const char *path) {
     int n = 0;
     uint32_t ids[UP_MAX]; /* as many as the loader keeps */
     while (xp_next_entry(b, len, &pos, &e) && n < UP_MAX) {
-        CHECK(strcmp(e.appver, "01.002.001") == 0, "entry %d AppVer %s", n, e.appver);
+        CHECK(strcmp(e.appver, UP_APPVER) == 0, "entry %d AppVer %s", n, e.appver);
         CHECK(strcmp(e.appelf, "eboot.bin") == 0, "entry %d AppElf %s", n, e.appelf);
         CHECK(!e.bad && !e.unsupported && e.nlines > 0, "entry %d \"%s\": bad %d unsupported %d lines %d (%s)", n,
               e.name, e.bad, e.unsupported, e.nlines, e.why);
@@ -130,17 +145,17 @@ static void test_repo_xml(const char *path) {
             size_t lp = e.body;
             char why[XP_WHY_MAX];
             CHECK(xp_next_line(b, e.body_end, &lp, &l, why, sizeof(why)) == XP_LINE_OK, "line 1");
-            CHECK(l.addr == 0x045ec831u && l.len == 8 && l.bytes[0] == 0x90 && l.bytes[7] == 0x90, "line 1 %#x+%u",
+            CHECK(l.addr == A_FPS1 && l.len == 8 && l.bytes[0] == 0x90 && l.bytes[7] == 0x90, "line 1 %#x+%u",
                   l.addr, l.len);
             CHECK(xp_next_line(b, e.body_end, &lp, &l, why, sizeof(why)) == XP_LINE_OK, "line 2");
             CHECK(xp_next_line(b, e.body_end, &lp, &l, why, sizeof(why)) == XP_LINE_OK, "line 3");
-            CHECK(l.addr == 0x0afab4a0u && l.len == 4 && l.bytes[0] == 0x3e && l.bytes[3] == 0x39, "line 3");
+            CHECK(l.addr == A_STEP && l.len == 4 && l.bytes[0] == 0x3e && l.bytes[3] == 0x39, "line 3");
             CHECK(xp_next_line(b, e.body_end, &lp, &l, why, sizeof(why)) == XP_LINE_NONE, "only 3 lines");
         }
         if (n < GP_COUNT)
-            CHECK(strcmp(e.name, GP_PATCHES[n].name) == 0 && e.nlines == (int)GP_PATCHES[n].nlines,
+            CHECK(strcmp(e.name, GP_TAB[n].name) == 0 && e.nlines == (int)GP_TAB[n].nlines,
                   "entry %d \"%s\" (%d lines) is not built-in patch \"%s\" (%u lines)", n, e.name, e.nlines,
-                  GP_PATCHES[n].name, GP_PATCHES[n].nlines);
+                  GP_TAB[n].name, GP_TAB[n].nlines);
         n++;
     }
     /* every built-in patch is one of the repo XML's entries, in order (make_xml.py made both) */
@@ -292,7 +307,7 @@ static void switch_on(const char *name) {
 }
 static int gp_index(const char *id) {
     for (int i = 0; i < GP_COUNT; i++)
-        if (strcmp(GP_PATCHES[i].id, id) == 0)
+        if (strcmp(GP_TAB[i].id, id) == 0)
             return i;
     return -1;
 }
@@ -315,12 +330,12 @@ static void test_apply(const char *repo_xml) {
     free(x);
     const int nb = gp_index("noblur");
     char blur[160];
-    snprintf(blur, sizeof(blur), "<Line Type=\"bytes\" Address=\"%#x\" Value=\"ffff\"/>", GP_PATCHES[nb].lines[0].addr);
+    snprintf(blur, sizeof(blur), "<Line Type=\"bytes\" Address=\"%#x\" Value=\"ffff\"/>", GP_TAB[nb].lines[0].addr);
     char blur0[160]; /* the same line at ImageBase 0 */
     snprintf(blur0, sizeof(blur0), "<Line Type=\"bytes\" Address=\"%#x\" Value=\"ffff\"/>",
-             GP_PATCHES[nb].lines[0].addr - GP_BASE);
+             GP_TAB[nb].lines[0].addr - GP_BASE);
     char cave[160];
-    snprintf(cave, sizeof(cave), "<Line Type=\"bytes\" Address=\"%#x\" Value=\"cc\"/>", FP_CAVE_VA + GP_BASE + 0x10);
+    snprintf(cave, sizeof(cave), "<Line Type=\"bytes\" Address=\"%#x\" Value=\"cc\"/>", VI_A(FP_CAVE_VA, FP3_CAVE_VA) + GP_BASE + 0x10);
     /* long lines (v0.5.1): a 200-byte code line plus a jump, and an entry whose 100-byte line fails mid-write */
     char hex200[401], hex100[201];
     for (int i = 0; i < 200; i++)
@@ -406,8 +421,8 @@ static void test_apply(const char *repo_xml) {
     CHECK(find("Weather") && find("Weather")->state == UP_NA && up_want == 11, "Weather: unavailable again (want %d)", up_want);
     /* 0.6: a switched-on frame-rate entry ("60 FPS" writes the game's frame step) keeps "40 LOCK" from going on by
      * itself with 120 Hz FORCED (patches.inc) */
-    CHECK(up_wants_site(0x0afab4a0u, 4) == 1, "the frame step is written by a switched-on entry");
-    CHECK(up_wants_site(0x0afab4a4u, 4) == 0, "nothing switched on writes just past the frame step");
+    CHECK(up_wants_site(A_STEP, 4) == 1, "the frame step is written by a switched-on entry");
+    CHECK(up_wants_site(A_STEP + 4u, 4) == 0, "nothing switched on writes just past the frame step");
 
     g_mem = mmap(NULL, VA_EBOOT_END, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     CHECK(g_mem != MAP_FAILED, "mmap");
@@ -423,13 +438,13 @@ static void test_apply(const char *repo_xml) {
     CHECK(u->state == UP_APPLIED && memcmp(g_mem + 0x100000, "\x11\x22\x33\x44", 4) == 0, "Good: state %d", u->state);
     /* v0.6: the text padding is open to the players' entries - frame generation's own code goes around them (cave.inc) */
     u = find("Cave");
-    CHECK(u->state == UP_APPLIED && g_mem[FP_CAVE_VA + 0x10] == 0xcc, "Cave: %d %s", u->state, u->why);
+    CHECK(u->state == UP_APPLIED && g_mem[VI_A(FP_CAVE_VA, FP3_CAVE_VA) + 0x10] == 0xcc, "Cave: %d %s", u->state, u->why);
     { /* and its line is among the ranges frame generation keeps clear of (up_written_ranges, cave.inc) */
         uint32_t va[64], len[64];
         const int n = up_written_ranges(va, len, 64);
         int seen = 0;
         for (int i = 0; i < n; i++)
-            seen |= va[i] == FP_CAVE_VA + 0x10 && len[i] == 1;
+            seen |= va[i] == VI_A(FP_CAVE_VA, FP3_CAVE_VA) + 0x10 && len[i] == 1;
         CHECK(seen, "the written ranges hold the Cave entry's line (%d ranges)", n);
     }
     u = find("Blur clash");
@@ -451,7 +466,7 @@ static void test_apply(const char *repo_xml) {
     u = find("Noop");
     CHECK(u->state == UP_ALREADY, "Noop: %d", u->state);
     u = find("60 FPS");
-    CHECK(u->state == UP_APPLIED && g_mem[0x045ec831 - GP_BASE] == 0x90 && g_mem[0x0afab4a0 - GP_BASE] == 0x3e,
+    CHECK(u->state == UP_APPLIED && g_mem[A_FPS1 - GP_BASE] == 0x90 && g_mem[A_STEP - GP_BASE] == 0x3e,
           "60 FPS: %d %s", u->state, u->why);
     CHECK(find("Old version")->state == UP_NA && g_mem[0x300000] == 0, "an unavailable entry stays unwritten");
     /* v0.5.1: a line over 64 bytes goes in (in pieces), and a failed write leaves nothing of its entry behind */
@@ -487,7 +502,7 @@ static void test_apply(const char *repo_xml) {
     up_load();
     up_apply(1, base, want);
     u = find("Good");
-    CHECK(u->state == UP_SKIPPED && strstr(u->why, "not 01.002.001") && g_mem[0x100000] == 0, "gate: %d %s",
+    CHECK(u->state == UP_SKIPPED && strstr(u->why, VI_IS_003 ? "not 01.003.001" : "not 01.002.001") && g_mem[0x100000] == 0, "gate: %d %s",
           u->state, u->why);
     up_test_gate = 1;
     munmap(g_mem, VA_EBOOT_END);
@@ -601,10 +616,13 @@ static void test_psp_ranges(void) {
 
 int main(int argc, char **argv) {
     const char *repo_xml = argc > 1 ? argv[1] : "patches/PPSA38500.xml";
+    g_vi_003 = argc > 2 && strcmp(argv[2], "01.003.001") == 0;
+    printf("the game: %s\n", UP_APPVER);
     test_repo_xml(repo_xml);
     test_edges();
     test_apply(repo_xml);
-    test_psp_ranges();
+    if (!VI_IS_003) /* recorded switches of 01.002.001 entries: their hashes hold the version */
+        test_psp_ranges();
     printf("%s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }

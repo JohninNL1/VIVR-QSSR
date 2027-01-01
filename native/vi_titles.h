@@ -29,6 +29,6 @@ static inline enum vi_build vi_version(const char *v) {
 static inline const char *vi_build_name(enum vi_build build) {
     return build == VI_002 ? VI_VERSION_2 : build == VI_003 ? VI_VERSION_3 : "unknown";
 }
-/* Detection alone does not provide the addresses for VIVR's camera and
- * frame generator. Never route a different build to the 01.002.001 table. */
-static inline int vi_has_vr_profile(enum vi_build build) { return build == VI_002; }
+/* The builds vi_addr.h has the addresses of. Never route any other one to
+ * either table. */
+static inline int vi_has_vr_profile(enum vi_build build) { return build == VI_002 || build == VI_003; }

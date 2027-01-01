@@ -1,8 +1,8 @@
 # VIVR renderer selection
 
-DEV.7 uses QSSR only on Base and Slim. PS5 Pro uses PSSR exclusively.
-Firmware 13.60 and VI 01.002.001 are required for VR on either supported title ID.
-01.003.001 is recognized only. It remains in 2D. See [settings](SETTINGS.md#automatic-renderer).
+DEV.8 uses QSSR only on Base and Slim. PS5 Pro uses PSSR exclusively.
+Firmware 13.60 and VI 01.002.001 or [01.003.001](vi-01.003.001.md) are required for VR
+on either supported title ID. See [settings](SETTINGS.md#automatic-renderer).
 
 **Use a matching launcher and module.** In earlier tests on a Base PS5 with PPSA38500
 v01.002.001, the alpha.1 launcher required the Longshot package, which VI rejected with
@@ -11,7 +11,7 @@ Do not mix the v0.3.0 module with the alpha.1 launcher.
 
 ## DEV.7 rendering options
 
-This section covers the v0.3.1-dev.7 prerelease. Older DEV.7 measurements
+This section covers options added in v0.3.1-dev.7. Older DEV.7 measurements
 below are from the earlier 0.3.0 series. No new hardware timings are available.
 
 In **VR graphics**, choose **QSSR preset** to compare three 1440p scenes.
@@ -140,16 +140,16 @@ failure. These counters do not identify the cause of the blackout.
 ## Prepare the QSSR module
 
 **Use your own trusted copy of `libScePsmlMfsr2b.prx`.** VIVR does not include
-or download Sony's module. DEV.7 accepts a plain ELF or either plaintext FSELF
+or download Sony's module. DEV.8 accepts a plain ELF or either plaintext FSELF
 wrapper, including files with trailing padding. Encrypted, compressed, truncated
 and incompatible inputs are rejected. The helper checks the eight required
 exports and their addresses. This establishes interface compatibility only.
 It cannot authenticate the file or establish that a different implementation
 will render correctly. Do not install an unknown module.
 
-**Use the [DEV.7 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.7.zip)
-with the DEV.7 launcher.** DEV.4 and earlier launchers still require the exact module
-supported by that build. A working VI package from v0.3.0 through v0.3.1-dev.4
+**Use the [DEV.8 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.8.zip)
+with the DEV.8 launcher.** DEV.4 and earlier launchers still require the exact module
+supported by that build. A working VI package from v0.3.0 through v0.3.1-dev.7
 can stay installed.
 
 ### Prepare a copy on macOS or Linux
@@ -195,8 +195,8 @@ the result and checks every program header and its bytes after extraction.
 The standalone Longshot package returned `0x80020063` inside VI in the alpha.1
 test. It can now be used as input to the helper. Do not install it directly.
 
-On Base/Slim DEV.7 checks for the file and lets the system load it. Keep only the
-helper's verified output on the console. If loading fails on DEV.7, VIVR leaves headset output off. The TV notification and VR settings show the error code when available. The worker
+On Base/Slim DEV.8 checks for the file and lets the system load it. Keep only the
+helper's verified output on the console. If loading fails on DEV.8, VIVR leaves headset output off. The TV notification and VR settings show the error code when available. The worker
 log records the stage and reason. A missing file has no loader error code.
 If preparation fails, an older installed module is unaffected.
 
@@ -205,7 +205,7 @@ If preparation fails, an older installed module is unaffected.
 The local samples below passed all eight export checks and a program-by-program
 round trip. A second extraction with the native tool reproduced each normalized
 ELF. The firmware labels identify the input files only. The VIVR launcher still
-requires firmware 13.60 and VI version 01.002.001 for VR.
+requires firmware 13.60 and VI version 01.002.001 or 01.003.001 for VR.
 
 | Input | VI output | Console evidence |
 | --- | --- | --- |

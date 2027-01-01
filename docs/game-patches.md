@@ -11,9 +11,10 @@ launch. Claims marked [INFERENCE] are not proven.
 ## DEV.6 version checks
 
 PPSA01547 and PPSA38500 share the 01.002.001 table. The loader checks three executable signatures
-from VI.QSSR revision `1ac5d6a` before using it. It also recognizes 01.003.001 and leaves it in 2D.
-That build still needs verified camera, HUD and frame generation addresses. A title ID alone
-cannot establish compatibility.
+from VI.QSSR revision `1ac5d6a` before using it. A title ID alone cannot establish compatibility.
+
+01.003.001 has its own table with the same 58 patches (`patches/make_xml_003.py`, since DEV.8). The findings below
+hold for both, with 01.002.001's addresses. See [01.003.001](vi-01.003.001.md).
 
 DEV.6 restores the original Pro options alongside QSSR. The [archive build](../BUILD.md#reproducing-the-01002001-tables)
 compares each patch's ordered addresses, original bytes and replacements with the generated tables from

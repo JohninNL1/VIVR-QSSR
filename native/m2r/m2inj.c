@@ -29,12 +29,12 @@
 
 #include "../vi_titles.h"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define VA_REG_STUB 0x8f678e0u
-#define VA_REG_GOT 0xa3eaa28u
-#define VA_CAVE 0x8f6a000u
-#define VA_CAVE_END 0x8f6c000u
-#define VA_DATA 0xe7c6000u
-#define VA_EBOOT_END 0xe7c8000u
+#define VA_REG_STUB VI_A(0x8f678e0u, 0x8ec78d0u)
+#define VA_REG_GOT VI_A(0xa3eaa28u, 0xa346b20u)
+#define VA_CAVE VI_PAD(0x8f6a000u)
+#define CAVE_LEN 0x2000u
+#define VA_DATA VI_TAIL(0xe7c6000u)
+#define VA_EBOOT_END VI_VA_EBOOT_END
 #define BUF_BYTES 33423360ULL
 /* NBUF = how many of OUR buffers we append to the game's 2 (total registered = 2 + NBUF). 4 is the
  * frame loop's need (2 gen/real pairs) and the proven 11.40 value. On 13.00 that total (6) blanks
@@ -240,7 +240,7 @@ static void fw_pick_for_game(pid_t pid, uintptr_t base) {
         logged = pid;
         out("game eboot: SDK version %s%016lx (%s) -> profile %s\n", ok ? "" : "UNREADABLE ", (unsigned long)sdk,
             !ok                    ? "kept the firmware's row"
-            : sdk != FW_SDK_STOCK  ? "a backport"
+            : !FW_SDK_IS_STOCK(sdk) ? "a backport"
             : pro_build            ? "the game's own"
                                    : "the game's own, on a base PS5",
             g_fw->name);
@@ -370,7 +370,7 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
         return 0;
     }
 
-    static uint8_t blob[VA_CAVE_END - VA_CAVE];
+    static uint8_t blob[CAVE_LEN];
     memcpy(blob, reghook_blob, reghook_blob_len);
     int nph = 0;
     for (unsigned i = 0; i + 8 <= reghook_blob_len; i++) {
@@ -411,6 +411,8 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
 
     s.fn_mprotect = fmp;
     s.got2 = base + REG_VA_GOT2;
+    s.eboot_base = base;
+    s.eboot_end = base + VA_EBOOT_END;
     s.hook2_addr = cave + REG_HOOK2_OFF;
     s.want_expand = 1;
     s.nbuf = g_nbuf();
@@ -437,7 +439,7 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
      * backport profiles keep TILEHEAP_ORIG, which hook2 matches the game's call against as before. */
     s.tileheap_bytes = TILEHEAP_ORIG;
     if (s.want_mod_region) {
-        (void)rd(pid, base + 0x85443a4u, &s.tileheap_bytes, 8);
+        (void)rd(pid, base + VI_A(0x85443a4u, 0x84b84b4u), &s.tileheap_bytes, 8);
         out("TileHeap: %ld MiB\n", (long)(s.tileheap_bytes >> 20));
     }
     /* module-region memory: DIRECT of this type (the driver needs GPU-window memory, handoff fix #1);
