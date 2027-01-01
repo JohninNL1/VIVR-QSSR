@@ -8,7 +8,7 @@ Play GTA VI in stereo on PS VR2 with head tracking, eye-tracked foveated renderi
 eye images and an in-headset menu. This fork of [VIVR](https://github.com/thenayr/vivr)
 targets **PS5, PS5 Slim and PS5 Pro on firmware 13.60**.
 
-> **DEV.9 is an experimental prerelease.** One launcher selects QSSR on Base/Slim
+> **DEV.10 is an experimental prerelease.** One launcher selects QSSR on Base/Slim
 > and PSSR on Pro. The combined build has passed offline checks. Console testing
 > is pending. The performance results below come from earlier Base builds.
 
@@ -19,20 +19,31 @@ targets **PS5, PS5 Slim and PS5 Pro on firmware 13.60**.
 | Unknown or conflicting signature | Left untouched | Left untouched |
 
 The launcher checks the running executable independently of the title ID.
-01.003.001 has its own addresses and patch table. Phone mode is new there and untested.
+01.003.001 has its own addresses and patch table. Phone mode works as on 01.002.001.
 GTA6-FM's panel stays off on that version. [Details and test steps](docs/vi-01.003.001.md).
 The integrated Pro path still needs console testing.
 
-**[Download v0.3.1-dev.9 (prerelease)](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.9)**
+**[Download v0.3.1-dev.10 (prerelease)](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.10)**
  · [Install](#install) · [Prepare your QSSR module](docs/qssr.md#prepare-the-qssr-module)
  · [Settings](docs/SETTINGS.md) · [Hardware results](docs/qssr.md#dev4-tv-picture-and-presentation-cost)
 
+## What changed in DEV.10
+
+**Fixes for VI 01.003.001.** Every address VIVR uses there was compared with
+01.002.001's, using both decrypted executables. That found two mistakes in DEV.8 and DEV.9:
+
+- **No motion blur (full)**, on by itself in VR, also set two unrelated game
+  settings to zero.
+- **PS5 preset with PSSR**, used on PS5 Pro in VR, changed one wrong place and
+  missed a memory budget.
+
+Phone mode now reads the same phone state as on 01.002.001. Nothing changed for
+01.002.001. None of this has run on a console yet.
+
 ## What changed in DEV.9
 
-**Phone mode on VI 01.003.001.** With the phone out in first person, the view eases back
-as it does on 01.002.001. It finds the phone another way on this version and has not
-run on a console yet. If it doesn't work, `ps5-vr.txt` shows what to change. Nothing
-else changed since DEV.8.
+Phone mode on VI 01.003.001, by way of the game's list of open screens. DEV.10
+replaces it with the phone's own state, as on 01.002.001.
 
 ## What changed in DEV.8
 
@@ -52,7 +63,7 @@ available for these settings.
 ## Start here
 
 **Base and Slim** automatically use QSSR. If the required module is missing,
-DEV.9 skips VIVR before patching VI. The game remains available in 2D.
+DEV.10 skips VIVR before patching VI. The game remains available in 2D.
 There is no automatic TAA VR mode.
 
 **PS5 Pro uses PSSR only.** The default scale is 45%, with 30 game fps and
@@ -78,7 +89,7 @@ VIVR targets 60 stereo pairs per second on the headset's 120 Hz display.
 
 ## Current status
 
-DEV.9 checks the console and game version before applying patches. The table
+DEV.10 checks the console and game version before applying patches. The table
 below covers the earlier Base PS5 measurements on PPSA38500 v01.002.001.
 
 | Feature | Base PS5 results in v0.3.1-dev.4 |
@@ -200,7 +211,7 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Requirements
 
-- **Firmware 13.60.** DEV.9 selects the renderer from the game’s memory budget. Other firmware is unsupported.
+- **Firmware 13.60.** DEV.10 selects the renderer from the game’s memory budget. Other firmware is unsupported.
 - **A jailbreak with kstuff**, and an ELF loader (elfldr on port 9021, or a payload manager).
 - **VI 01.002.001 or 01.003.001** with its own executable. Both PPSA01547 and PPSA38500 are recognized.
 - **A PS VR2**, connected by USB and set up, for VR.
@@ -209,17 +220,17 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 ## Install
 
 Close VI and download the files below from the
-[v0.3.1-dev.9 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.9).
+[v0.3.1-dev.10 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.10).
 Check both ELF files against the checksums before sending them to your console.
 
 | File | When to use it |
 | --- | --- |
-| [vr-enable.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.9/vr-enable.elf) | Once to register VI for PS VR2, or again if a database refresh removes registration. |
-| [ps5-vi-vr-auto.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.9/ps5-vi-vr-auto.elf) | Once per console boot, manually or through your payload manager’s autoload. |
-| [SHA256SUMS](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.9/SHA256SUMS) | Check the two downloads on your computer. |
+| [vr-enable.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.10/vr-enable.elf) | Once to register VI for PS VR2, or again if a database refresh removes registration. |
+| [ps5-vi-vr-auto.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.10/ps5-vi-vr-auto.elf) | Once per console boot, manually or through your payload manager’s autoload. |
+| [SHA256SUMS](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.10/SHA256SUMS) | Check the two downloads on your computer. |
 
 1. **Base and Slim only.** On Pro, skip to step 2. Download the
-   [DEV.9 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.9.zip) and follow the
+   [DEV.10 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.10.zip) and follow the
    [module preparation guide](docs/qssr.md#prepare-the-qssr-module). Copy your verified VI
    package to `/data/vivr/libScePsmlMfsr2b.prx` on the PS5. The release excludes this file.
    A standalone Longshot package needs conversion for VI. Without the module,
@@ -236,7 +247,7 @@ Check both ELF files against the checksums before sending them to your console.
 
 On Base/Slim, keep your working VI package from v0.3.0 through v0.3.1-dev.7. If you have the older
 alpha.1 or Longshot module, [prepare the VI package](docs/qssr.md#prepare-the-qssr-module)
-before using it. The DEV.9 helper accepts compatible ELF and plaintext FSELF
+before using it. The DEV.10 helper accepts compatible ELF and plaintext FSELF
 inputs, checks all eight exports and creates a separate VI copy. Use trusted sources only.
 [See which inputs were checked offline](docs/qssr.md#dev5-offline-compatibility-results).
 
@@ -255,7 +266,7 @@ leave that launch without VR. Never replace a payload during gameplay.
 - **In the headset**, hold the touchpad for 0.6 seconds. Open **VR settings** and
   check the first row. **Waiting for QSSR** means no GPU result has been confirmed yet.
   **QSSR active** includes the actual input and target. On Pro the PSSR status shows its scale.
-  DEV.9 reports a renderer startup failure on the TV, including the error code when available.
+  DEV.10 reports a renderer startup failure on the TV, including the error code when available.
   Close VI and check the worker log. A late failure cannot undo launch patches until you exit.
 - **On the console**, `/data/vivr/ps5-fg-loader.txt` should show `launch: VR`.
   On Base/Slim, look for increasing `QSSR: GPU completed` counts in `/data/vivr/ps5-worker.txt`.
@@ -469,7 +480,7 @@ show a large reduction in presentation-thread work but no consistent game fps ga
   HDR on the picture is softer and costs more GPU time. For dark scenes raise the game's brightness or VR picture >
   Dark-area lift.
 - **Switch the headset on before starting the game.** If VI started in 2D, close it and relaunch
-  with PS VR2 connected. DEV.9 selects the VR renderer at launch.
+  with PS VR2 connected. DEV.10 selects the VR renderer at launch.
 - **Leave external frame-rate patches off in VR**. The QSSR 40 fps setting manages its own 40 FPS timing. Pro PSSR normally holds the game
   at an even 30 fps.
 - **Turn the PS Patch System's resolution entries off.** They overwrite VIVR's render resolution.
@@ -637,8 +648,7 @@ VIVR builds on, and took references from, these projects and people:
 - **[voidgrain/vice-suite](https://github.com/voidgrain/vice-suite)** — the engine calls behind Fly like Superman.
 - **Leonida Menu** — a reference for the game's vehicle controls.
 - **01.003.001 addresses:** [FGNG](https://github.com/Swordpdf/ps5-fgng) 1.0.1 (GPL-3.0),
-  [Leonida Enhanced Edition](https://github.com/lowbit/leonida-enhanced-edition) 3.4.0 (GPL-3.0), VI.QSSR, OpenLeonidaMenu
-  (also the list of open screens), [gta6-phone-menu](https://github.com/gabeparra/gta6-phone-menu) (the phone's screen),
+  [Leonida Enhanced Edition](https://github.com/lowbit/leonida-enhanced-edition) 3.4.0 (GPL-3.0), VI.QSSR, OpenLeonidaMenu,
   the ps5-mvfg 0.9 port and [rawaim](https://github.com/soldsawn/ps5-gta6-rawaim).
 - **[shadPS4](https://github.com/shadps4-emu/shadPS4)** — the PS4 / PS5 pad data structures for the wheel and flight
   stick.

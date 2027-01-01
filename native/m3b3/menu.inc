@@ -1810,107 +1810,6 @@ static bool fly_tasks_rd(uint64_t p, void *out, int sz, fly_tasks_cache *c)
     memcpy(out, (const void *)(uintptr_t)p, (size_t)sz);
     return true;
 }
-#if G6_VR
-/* ---- 01.003.001: is the phone out? Its state byte (vr.inc VR_VA_PHONE_STATE) has no known place there, so this looks for
- * the phone's screen in the game's list of open GFx screens. The list: both versions' OpenLeonidaMenu offsets ("movie_list"
- * and the values below). The phone's asset number: gabeparra's gta6-phone-menu (MIT), which takes the phone as open while
- * that screen is listed (01.002.001, tried on a console by its author). [INFERENCE: the same number in 01.003.001 - the
- * HUD's, 824569, is the same in both.] Should it differ, the open screens are logged while the view is as narrow as with
- * the phone, which gives the right one. Read only, on the menu thread, each pointer checked first (fly_tasks_rd). ---- */
-#define PHONE_UI_LIST_VA VI_A(0xe76f4d0ull, 0xe68bc00ull) /* *(u64): the list */
-#define PHONE_UI_COUNT 0x1cu                              /* list + this: u32, how many */
-#define PHONE_UI_ENTRIES 0x20u                            /* ... pointer to the entries' pointers */
-#define PHONE_UI_HOLDER 0x1348u                           /* entry -> holder -> movie -> definition -> its path */
-#define PHONE_UI_MOVIE 0xc0u
-#define PHONE_UI_DEF 0x48u
-#define PHONE_UI_PATH 0x68u
-#define PHONE_UI_MAX 64u
-#define PHONE_UI_ASSET ",1379793,"
-#define PHONE_UI_EVERY_NS 100000000ull
-#define PHONE_UI_LOGS 3 /* times the open screens are logged */
-static bool phone_ui_path(uint64_t entry, char *out, uint64_t cap, fly_tasks_cache *c)
-{
-    static const uint32_t step[4] = {PHONE_UI_HOLDER, PHONE_UI_MOVIE, PHONE_UI_DEF, PHONE_UI_PATH};
-    uint64_t p = entry;
-    for (int i = 0; i < 4; i++)
-        if (!fly_tasks_rd(p + step[i], &p, 8, c))
-            return false;
-    uint64_t n = cap - 1u;
-    if (!fly_tasks_readable(p, c))
-        return false;
-    if (!fly_tasks_readable(p + n - 1u, c)) /* the next page is not there: to the end of this one */
-        n = 0x4000u - (p & 0x3fffu) < n ? 0x4000u - (p & 0x3fffu) : n;
-    memcpy(out, (const void *)(uintptr_t)p, (size_t)n);
-    out[n] = 0;
-    return out[0] != 0;
-}
-/* every screen's path to the log, or (log false) whether one is the phone's. *count: how many are listed, -1 no list */
-static bool phone_ui_walk(bool log, int *count)
-{
-    fly_tasks_cache c;
-    c.n = 0;
-    *count = -1;
-    uint64_t list = 0, ents = 0;
-    uint32_t n = 0;
-    if (!fly_tasks_rd(GAME_BASE + PHONE_UI_LIST_VA, &list, 8, &c) || !fly_tasks_rd(list + PHONE_UI_COUNT, &n, 4, &c) ||
-        !fly_tasks_rd(list + PHONE_UI_ENTRIES, &ents, 8, &c))
-        return false;
-    *count = (int)(n < 9999u ? n : 9999u);
-    for (uint32_t i = 0; i < n && i < PHONE_UI_MAX; i++)
-    {
-        uint64_t e = 0;
-        char path[128];
-        if (!fly_tasks_rd(ents + i * 8ull, &e, 8, &c) || !phone_ui_path(e, path, sizeof(path), &c))
-            continue;
-        if (!log && strstr(path, PHONE_UI_ASSET))
-            return true;
-        if (log)
-        {
-            for (char *q = path; *q; q++)
-                if (*q < 0x20 || *q > 0x7e)
-                    *q = '?';
-            flog(VR_LOG, "phone: screen %u: %s\n", i, path);
-        }
-    }
-    return false;
-}
-/* the menu thread, every pass */
-static void phone_ui_poll(void)
-{
-    static uint64_t s_t = 0, s_narrow = 0;
-    static int s_logs = 0, s_opens = 0;
-    static bool s_up = false, s_listed = false;
-    if (!VI_IS_003 || !g_vr_view_fp || !vr_active())
-        return;
-    const uint64_t now = tsc();
-    if (s_t && TSC_NS(s_t, now) < PHONE_UI_EVERY_NS)
-        return;
-    s_t = now;
-    int n = -1;
-    const bool up = phone_ui_walk(false, &n);
-    if (up)
-        __atomic_store_n(&g_vr_phone_ui_tsc, tsc(), __ATOMIC_RELAXED);
-    if (!s_listed && n > 0)
-        s_listed = true, flog(VR_LOG, "phone: the game's list of open screens has %d\n", n);
-    if (up != s_up)
-    {
-        s_up = up;
-        if (s_opens < 20)
-            s_opens++, flog(VR_LOG, "phone: its screen is %s\n", up ? "open" : "closed");
-    }
-    /* the view has been as narrow as with the phone for 1.5 s, and the phone's screen is not there */
-    if (up || !vr_phone_recent(&g_vr_phone_narrow_tsc, 300000000ull))
-        s_narrow = 0;
-    else if (!s_narrow)
-        s_narrow = now;
-    else if (s_logs < PHONE_UI_LOGS && TSC_NS(s_narrow, now) > 1500000000ull)
-    {
-        s_logs++, s_narrow = 0;
-        flog(VR_LOG, "phone: the view is as narrow as with the phone, no screen has " PHONE_UI_ASSET " - the %d open:\n", n);
-        phone_ui_walk(true, &n);
-    }
-}
-#endif
 static void fly_tasks_fold(fly_tasks_out *o, const char *s, int n)
 {
     for (int i = 0; i < n; i++)
@@ -3001,9 +2900,6 @@ static void *menu_thread(void *arg)
     {
         fm_update(menu_hdr_now()); /* the FM radio mod's picture, converted when it changes - every pass, even with our
                                     * menu and the overlay shut, so the radio shows on its own (fmradio.inc) */
-#if G6_VR
-        phone_ui_poll(); /* 01.003.001: the phone out or not */
-#endif
         const bool open = g_menu_open, stats = menu_stats_on();
 #if G6_VR
         /* in the headset too, as a panel in both eyes (vr.inc vr_panel_show), while it shows our pairs */

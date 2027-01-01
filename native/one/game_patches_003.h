@@ -322,19 +322,13 @@ static const struct gp_line gp3_l30[] = {
     {0x092cbe60, 167, gp3_o30_0, gp3_n30_0},
     {0x013a7625, 12, gp3_o30_1, gp3_n30_1},
 };
-static const uint8_t gp3_o31_0[] = {0xe8, 0xe6, 0x18, 0x00, 0x00};
+static const uint8_t gp3_o31_0[] = {0xe8, 0x3c, 0xe0, 0xff, 0xff};
 static const uint8_t gp3_n31_0[] = {0xc5, 0xf8, 0x57, 0xc0, 0x90};
-static const uint8_t gp3_o31_1[] = {0xe8, 0xa3, 0x17, 0x00, 0x00};
+static const uint8_t gp3_o31_1[] = {0xe8, 0xf9, 0xde, 0xff, 0xff};
 static const uint8_t gp3_n31_1[] = {0xc5, 0xf8, 0x57, 0xc0, 0x90};
-static const uint8_t gp3_o31_2[] = {0xe8, 0x3c, 0xe0, 0xff, 0xff};
-static const uint8_t gp3_n31_2[] = {0xc5, 0xf8, 0x57, 0xc0, 0x90};
-static const uint8_t gp3_o31_3[] = {0xe8, 0xf9, 0xde, 0xff, 0xff};
-static const uint8_t gp3_n31_3[] = {0xc5, 0xf8, 0x57, 0xc0, 0x90};
 static const struct gp_line gp3_l31[] = {
-    {0x03bcbf45, 5, gp3_o31_0, gp3_n31_0},
-    {0x03bcc088, 5, gp3_o31_1, gp3_n31_1},
-    {0x03bcf7ef, 5, gp3_o31_2, gp3_n31_2},
-    {0x03bcf932, 5, gp3_o31_3, gp3_n31_3},
+    {0x03bcf7ef, 5, gp3_o31_0, gp3_n31_0},
+    {0x03bcf932, 5, gp3_o31_1, gp3_n31_1},
 };
 static const uint8_t gp3_o32_0[] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 static const uint8_t gp3_n32_0[] = {0xe9, 0x3b, 0x97, 0xd8, 0x07, 0x90};
@@ -454,8 +448,8 @@ static const uint8_t gp3_o45_8[] = {0x6f, 0x23, 0xbb, 0x09};
 static const uint8_t gp3_n45_8[] = {0xd7, 0x3a, 0x7a, 0x05};
 static const uint8_t gp3_o45_9[] = {0x2c, 0x0c, 0xbb, 0x09};
 static const uint8_t gp3_n45_9[] = {0x94, 0x23, 0x7a, 0x05};
-static const uint8_t gp3_o45_10[] = {0xbf, 0x69, 0xcc, 0x07};
-static const uint8_t gp3_n45_10[] = {0x27, 0x81, 0x8b, 0x03};
+static const uint8_t gp3_o45_10[] = {0xfb, 0x2c, 0xd0, 0x07};
+static const uint8_t gp3_n45_10[] = {0x63, 0x44, 0x8f, 0x03};
 static const uint8_t gp3_o45_11[] = {0x94, 0x2c, 0x19, 0x07};
 static const uint8_t gp3_n45_11[] = {0xfc, 0x43, 0xd8, 0x02};
 static const uint8_t gp3_o45_12[] = {0x18, 0x33, 0xc6, 0x05};
@@ -489,7 +483,7 @@ static const struct gp_line gp3_l45[] = {
     {0x047596fd, 4, gp3_o45_7, gp3_n45_7},
     {0x0485195d, 4, gp3_o45_8, gp3_n45_8},
     {0x048530a0, 4, gp3_o45_9, gp3_n45_9},
-    {0x0673d30c, 4, gp3_o45_10, gp3_n45_10},
+    {0x06700fd0, 4, gp3_o45_10, gp3_n45_10},
     {0x07271037, 4, gp3_o45_11, gp3_n45_11},
     {0x087a09b3, 4, gp3_o45_12, gp3_n45_12},
     {0x087a09d0, 4, gp3_o45_13, gp3_n45_13},
@@ -633,7 +627,7 @@ static const struct gp_patch GP_PATCHES_003[] = {
     {"exposure-fast", "Fast exposure adaptation", 1, gp3_l28},
     {"stealth-expo-off", "No stealth exposure", 1, gp3_l29},
     {"prone", "Prone (double-tap Circle)", 2, gp3_l30},
-    {"noblur-full", "No motion blur (full)", 4, gp3_l31},
+    {"noblur-full", "No motion blur (full)", 2, gp3_l31},
     {"blink-off", "No camera-cut blink", 2, gp3_l32},
     {"vol-low", "Low volumetrics", 2, gp3_l33},
     {"rtshadows-off", "No RT shadows", 3, gp3_l34},

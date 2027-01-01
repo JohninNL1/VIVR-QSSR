@@ -3,8 +3,6 @@
 ## GTA VI 01.003.001 (2027-01-01): built and checked offline, not yet run on a console
 
 - Console test in the order of `docs/vi-01.003.001.md` ("First console test"), flat first, the optional parts last.
-- Phone mode uses the game's list of open screens there (`phone_ui_poll`): confirm the phone's number `1379793` from the
-  `phone:` lines in `ps5-vr.txt`. With a decrypted 01.002.001 eboot the state byte itself can probably be found too.
 - The SDK word of an original (not backported) 01.003.001 eboot, for `FW_SDK_IS_STOCK`.
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports

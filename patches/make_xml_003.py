@@ -207,9 +207,11 @@ def flip(rate):                                                       # F E
 PRO_BYTE, ZERO_BYTE = 0xe003cd0, 0x9bf5438  # the cached "is this a Pro" (V M E); a byte that reads 0 (F: ZEROS - 8, as
 ZEROS, ONES = 0x9bf5440, 0x9bdd370          # in 01.002.001); 16 zero bytes (F L) and 1.0 four times (F L E)
 FIVE = 0x91da9ae                            # 5.0f, unaligned (vmovss does not mind): E alone
-# the reader's operand, and how far behind it its instruction ends (F E)
+# the reader's operand, and how far behind it its instruction ends (F E). All 22 paired with 01.002.001's in both
+# executables (2027-01-01): 0x6300fd0 is its 0x63ef6b0, a 700 / 500 MiB budget. Until v0.3.1-dev.9 0x633d30c stood here,
+# 01.002.001's 0x642b77c, which that version's patch leaves alone (PSSR's own choice)
 PRESET = [(0xf9b98a, 4), (0x1a65733, 4), (0x343d004, 5), (0x3c977bb, 5), (0x3d1ba9d, 4), (0x3d1bd90, 4), (0x40706a2, 4),
-          (0x43596fd, 4), (0x445195d, 4), (0x44530a0, 4), (0x633d30c, 5), (0x6e71037, 5), (0x83a09b3, 5),
+          (0x43596fd, 4), (0x445195d, 4), (0x44530a0, 4), (0x6300fd0, 5), (0x6e71037, 5), (0x83a09b3, 5),
           (0x83a09d0, 5), (0x83a0a90, 5), (0x83a0aad, 5), (0x83a2435, 5), (0x83a2452, 5), (0x83a2516, 5),
           (0x83a2533, 5), (0x849182b, 5), (0x8adb778, 4)]
 ps5_preset = [(at, rel(at, n, PRO_BYTE), rel(at, n, ZERO_BYTE)) for at, n in PRESET]
@@ -252,8 +254,9 @@ def dark_edges(site, opcode, original, target, tail=""):              # the load
 
 
 EMPTY_JS = "31c090909090"
-STRENGTH = 0x37cd830  # the motion blur's strength: 01.002.001 calls it twice, 01.003.001 four times (E has one pair,
-#                       F the other, all four calls reach this function), so all four
+STRENGTH = 0x37cd830  # reads one of the game's settings by its hash (1390 callers, in both versions). The motion blur's two
+#                       strengths are 0x7f06a17c and 0x9a53833d. Until v0.3.1-dev.9 the calls at 0x37cbf45 (0x20d1b775)
+#                       and 0x37cc088 (0x889420f0) were here too: other settings, which 01.002.001's patch leaves alone
 pssr = lambda scale: pssr_scale(V003, scale)
 q_mip = [(0x61fa5e5, "418b86a8000000", "b8010000006690")]             # V's site; the bytes by its 01.002.001 pair
 PATCHES = {
@@ -284,7 +287,7 @@ PATCHES = {
     "stealth-expo-off": [(0x9730dc, "0f888d0f0000", nops(6))],        # E: the branch is the other way round here
     "prone": prone(V003),
     "noblur-full": [(at, "e8" + rel(at, 5, STRENGTH), "c5f857c090")
-                    for at in (0x37cbf45, 0x37cc088, 0x37cf7ef, 0x37cf932)],
+                    for at in (0x37cf7ef, 0x37cf932)],
     "blink-off": blink_off(V003),
     "vol-low": [(0x3d1e06c, "8b83a80d0000", EMPTY_JS), (0x3d1e078, "8b83a40d0000", EMPTY_JS)],                 # E
     "rtshadows-off": [(0x2238f88, "8a884d050000", "b100" + nops(4)), (0x2eaba7d, "8a8b3c010000", "b100" + nops(4)),

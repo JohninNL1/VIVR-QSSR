@@ -216,8 +216,6 @@
   </Metadata>
   <Metadata Title="the game" Name="No motion blur (full)" Note="Removes motion blur completely (the setting and Motion blur off only lower it). On by itself at a VR launch." Author="ZiZc3" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
     <PatchList>
-      <Line Type="bytes" Address="0x03bcbf45" Value="c5f857c090" />
-      <Line Type="bytes" Address="0x03bcc088" Value="c5f857c090" />
       <Line Type="bytes" Address="0x03bcf7ef" Value="c5f857c090" />
       <Line Type="bytes" Address="0x03bcf932" Value="c5f857c090" />
     </PatchList>
@@ -310,7 +308,7 @@
       <Line Type="bytes" Address="0x047596fd" Value="37bd8905" />
       <Line Type="bytes" Address="0x0485195d" Value="d73a7a05" />
       <Line Type="bytes" Address="0x048530a0" Value="94237a05" />
-      <Line Type="bytes" Address="0x0673d30c" Value="27818b03" />
+      <Line Type="bytes" Address="0x06700fd0" Value="63448f03" />
       <Line Type="bytes" Address="0x07271037" Value="fc43d802" />
       <Line Type="bytes" Address="0x087a09b3" Value="804a8501" />
       <Line Type="bytes" Address="0x087a09d0" Value="634a8501" />
