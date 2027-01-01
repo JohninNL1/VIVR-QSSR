@@ -1,6 +1,6 @@
 # VIVR renderer selection
 
-DEV.12 uses QSSR only on Base and Slim. PS5 Pro uses PSSR exclusively.
+DEV.13 uses QSSR only on Base and Slim. PS5 Pro uses PSSR exclusively.
 Firmware 13.60 and VI 01.002.001 or [01.003.001](vi-01.003.001.md) are required for VR
 on either supported title ID. See [settings](SETTINGS.md#automatic-renderer).
 
@@ -140,15 +140,15 @@ failure. These counters do not identify the cause of the blackout.
 ## Prepare the QSSR module
 
 **Use your own trusted copy of `libScePsmlMfsr2b.prx`.** VIVR does not include
-or download Sony's module. DEV.12 accepts a plain ELF or either plaintext FSELF
+or download Sony's module. DEV.13 accepts a plain ELF or either plaintext FSELF
 wrapper, including files with trailing padding. Encrypted, compressed, truncated
 and incompatible inputs are rejected. The helper checks the eight required
 exports and their addresses. This establishes interface compatibility only.
 It cannot authenticate the file or establish that a different implementation
 will render correctly. Do not install an unknown module.
 
-**Use the [DEV.12 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.12.zip)
-with the DEV.12 launcher.** DEV.4 and earlier launchers still require the exact module
+**Use the [DEV.13 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.13.zip)
+with the DEV.13 launcher.** DEV.4 and earlier launchers still require the exact module
 supported by that build. A working VI package from v0.3.0 through v0.3.1-dev.7
 can stay installed.
 
@@ -195,8 +195,8 @@ the result and checks every program header and its bytes after extraction.
 The standalone Longshot package returned `0x80020063` inside VI in the alpha.1
 test. It can now be used as input to the helper. Do not install it directly.
 
-On Base/Slim DEV.12 checks for the file and lets the system load it. Keep only the
-helper's verified output on the console. If loading fails on DEV.12, VIVR leaves headset output off. The TV notification and VR settings show the error code when available. The worker
+On Base/Slim DEV.13 checks for the file and lets the system load it. Keep only the
+helper's verified output on the console. If loading fails on DEV.13, VIVR leaves headset output off. The TV notification and VR settings show the error code when available. The worker
 log records the stage and reason. A missing file has no loader error code.
 If preparation fails, an older installed module is unaffected.
 

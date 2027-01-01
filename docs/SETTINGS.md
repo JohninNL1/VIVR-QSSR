@@ -1,6 +1,6 @@
 # PS5 VR settings
 
-DEV.12 requires firmware 13.60. It recognizes PPSA01547 and PPSA38500.
+DEV.13 requires firmware 13.60. It recognizes PPSA01547 and PPSA38500.
 Versions 01.002.001 and [01.003.001](vi-01.003.001.md) have a VR profile.
 The second needs DEV.8 or newer. [Installation](../README.md) covers controls and logs.
 
@@ -157,6 +157,7 @@ when frame generation loads.
 | `ps5-fg-vr-eye-scale` | eye image size, 1.0 .. 1.5, read at the game's start (a menu change shows from the next start). Higher is sharper and costs GPU time and memory; a scale that does not fit steps down by 0.05 to the largest that does (1.40, 2688x3024 per eye, fit with and without Pro mode on 2026-12-10) | 1.40 | no |
 | `ps5-fg-vr-sharp` | sharpening, 0 .. 1 | 1.0 | yes |
 | `ps5-fg-vr-gamma` | headset brightness lift, 1 .. 2.5 | 1 | yes |
+| `ps5-fg-vr-hdr-hw-off` | present = with HDR output the eye pass unpacks the game's 10-bit frame by hand (bilinear only), the old path; absent = the hardware decodes it (2_10_10_10 views), with the Catmull-Rom read like SDR where the path has one, and ~0.8 ms a block less warp on a PS5 Pro (vivr PR #7). Nothing changes with HDR off. VR log `stereo: HDR frames ...` | absent | yes |
 | `ps5-fg-vr-warp` | lens matching | 1.3 | yes |
 | `ps5-fg-vr-edge-fade` | fade the window's edge to black over this many degrees | 3 | yes |
 | `ps5-fg-vr-hz` | `120` = the headset's 120 Hz mode (the game at 40 fps: over the GPU budget in busy places). On no menu page | 90 Hz | no (next VR start) |

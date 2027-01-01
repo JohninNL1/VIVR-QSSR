@@ -211,6 +211,7 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
 
   | Since | Change (upstream) | Old behaviour back | Live | Evidence / log |
   |---|---|---|---|---|
+  | v0.3.1-dev.13 (vivr PR #7, its HDR read only) | HDR frames decoded by the hardware in the eye pass, also in the 1440p and DIRECT paths (`vr.inc` `g_vr_hw_view`, `vrstereo.comp` `packed()`); takes 1-2 of the driver's 8 raw-view slots while a pair is recorded | `ps5-fg-vr-hdr-hw-off` | yes | VR log `stereo: HDR frames ...` |
   | v0.3.1-dev.12 (vivr PR #13) | the generator's buffers sized for the render at bring-up (upstream #250, `mvfg.inc` `fg_spv_sized`); by size ~158 MiB less at 720p, ~129 at 900p, ~84 at 1116p, ~153 at PSSR 45 %; QSSR's input copy and the DIRECT stereo path use the same size | `ps5-fg-fullring` | next launch | worker `mvfg: render size at bring-up WxH -> the ring WxH` |
   | v0.3.1-dev.12 (vivr PR #13) | VMA blocks of 64 MiB at a VR launch on a PS5 Pro (`lsfg_test.cpp`) | none (code) | - | worker `vma: block size ...` |
   | v0.3.1-dev.12 (vivr PR #13) | shader compiles past the 32 MiB arena go to extra 16 MiB arenas of our own memory, not the game's heap (`heap.cpp`) | none (code) | - | worker `heap: arena ...` (`0 to the game's heap`) |

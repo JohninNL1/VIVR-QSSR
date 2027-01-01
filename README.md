@@ -8,7 +8,7 @@ Play GTA VI in stereo on PS VR2 with head tracking, eye-tracked foveated renderi
 eye images and an in-headset menu. This fork of [VIVR](https://github.com/thenayr/vivr)
 targets **PS5, PS5 Slim and PS5 Pro on firmware 13.60**.
 
-> **DEV.12 is an experimental prerelease.** One launcher selects QSSR on Base/Slim
+> **DEV.13 is an experimental prerelease.** One launcher selects QSSR on Base/Slim
 > and PSSR on Pro. The combined build has passed offline checks. Console testing
 > is pending. The performance results below come from earlier Base builds.
 
@@ -23,9 +23,26 @@ The launcher checks the running executable independently of the title ID.
 GTA6-FM's panel stays off on that version. [Details and test steps](docs/vi-01.003.001.md).
 The integrated Pro path still needs console testing.
 
-**[Download v0.3.1-dev.12 (prerelease)](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.12)**
+**[Download v0.3.1-dev.13 (prerelease)](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.13)**
  · [Install](#install) · [Prepare your QSSR module](docs/qssr.md#prepare-the-qssr-module)
  · [Settings](docs/SETTINGS.md) · [Hardware results](docs/qssr.md#dev4-tv-picture-and-presentation-cost)
+
+## What changed in DEV.13
+
+**HDR costs less GPU time in the headset.** With the console's HDR on, the GPU now
+decodes the game's HDR colours itself. VIVR's shader used to do that by hand. On a
+PS5 Pro its author measured about 0.8 ms less for each headset update. There are no
+measurements with QSSR or on a Base PS5 yet.
+
+Real frames, and on PS5 Pro the generated ones too, now get the same sharp filter as
+with HDR off. The headset still shows an SDR picture. With HDR off nothing changes.
+
+To compare while playing, create an empty file `/data/vivr/ps5-fg-vr-hdr-hw-off`:
+that brings the old way back.
+
+By esp1esp1 ([VIVR PR #7](https://github.com/thenayr/vivr/pull/7)). Only this part of
+it is included: HDR white works as before. None of this has run on a console in this
+build yet.
 
 ## What changed in DEV.12
 
@@ -104,7 +121,7 @@ available for these settings.
 ## Start here
 
 **Base and Slim** automatically use QSSR. If the required module is missing,
-DEV.12 skips VIVR before patching VI. The game remains available in 2D.
+DEV.13 skips VIVR before patching VI. The game remains available in 2D.
 There is no automatic TAA VR mode.
 
 **PS5 Pro uses PSSR only.** The default scale is 45%, with 30 game fps and
@@ -130,7 +147,7 @@ VIVR targets 60 stereo pairs per second on the headset's 120 Hz display.
 
 ## Current status
 
-DEV.12 checks the console and game version before applying patches. The table
+DEV.13 checks the console and game version before applying patches. The table
 below covers the earlier Base PS5 measurements on PPSA38500 v01.002.001.
 
 | Feature | Base PS5 results in v0.3.1-dev.4 |
@@ -252,7 +269,7 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Requirements
 
-- **Firmware 13.60.** DEV.12 selects the renderer from the game’s memory budget. Other firmware is unsupported.
+- **Firmware 13.60.** DEV.13 selects the renderer from the game’s memory budget. Other firmware is unsupported.
 - **A jailbreak with kstuff**, and an ELF loader (elfldr on port 9021, or a payload manager).
 - **VI 01.002.001 or 01.003.001** with its own executable. Both PPSA01547 and PPSA38500 are recognized.
 - **A PS VR2**, connected by USB and set up, for VR.
@@ -261,17 +278,17 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 ## Install
 
 Close VI and download the files below from the
-[v0.3.1-dev.12 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.12).
+[v0.3.1-dev.13 prerelease](https://github.com/JohninNL1/VIVR-QSSR/releases/tag/vr-v0.3.1-dev.13).
 Check both ELF files against the checksums before sending them to your console.
 
 | File | When to use it |
 | --- | --- |
-| [vr-enable.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.12/vr-enable.elf) | Once to register VI for PS VR2, or again if a database refresh removes registration. |
-| [ps5-vi-vr-auto.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.12/ps5-vi-vr-auto.elf) | Once per console boot, manually or through your payload manager’s autoload. |
-| [SHA256SUMS](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.12/SHA256SUMS) | Check the two downloads on your computer. |
+| [vr-enable.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.13/vr-enable.elf) | Once to register VI for PS VR2, or again if a database refresh removes registration. |
+| [ps5-vi-vr-auto.elf](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.13/ps5-vi-vr-auto.elf) | Once per console boot, manually or through your payload manager’s autoload. |
+| [SHA256SUMS](https://github.com/JohninNL1/VIVR-QSSR/releases/download/vr-v0.3.1-dev.13/SHA256SUMS) | Check the two downloads on your computer. |
 
 1. **Base and Slim only.** On Pro, skip to step 2. Download the
-   [DEV.12 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.12.zip) and follow the
+   [DEV.13 source archive](https://github.com/JohninNL1/VIVR-QSSR/archive/refs/tags/vr-v0.3.1-dev.13.zip) and follow the
    [module preparation guide](docs/qssr.md#prepare-the-qssr-module). Copy your verified VI
    package to `/data/vivr/libScePsmlMfsr2b.prx` on the PS5. The release excludes this file.
    A standalone Longshot package needs conversion for VI. Without the module,
@@ -288,7 +305,7 @@ Check both ELF files against the checksums before sending them to your console.
 
 On Base/Slim, keep your working VI package from v0.3.0 through v0.3.1-dev.7. If you have the older
 alpha.1 or Longshot module, [prepare the VI package](docs/qssr.md#prepare-the-qssr-module)
-before using it. The DEV.12 helper accepts compatible ELF and plaintext FSELF
+before using it. The DEV.13 helper accepts compatible ELF and plaintext FSELF
 inputs, checks all eight exports and creates a separate VI copy. Use trusted sources only.
 [See which inputs were checked offline](docs/qssr.md#dev5-offline-compatibility-results).
 
@@ -307,7 +324,7 @@ leave that launch without VR. Never replace a payload during gameplay.
 - **In the headset**, hold the touchpad for 0.6 seconds. Open **VR settings** and
   check the first row. **Waiting for QSSR** means no GPU result has been confirmed yet.
   **QSSR active** includes the actual input and target. On Pro the PSSR status shows its scale.
-  DEV.12 reports a renderer startup failure on the TV, including the error code when available.
+  DEV.13 reports a renderer startup failure on the TV, including the error code when available.
   Close VI and check the worker log. A late failure cannot undo launch patches until you exit.
 - **On the console**, `/data/vivr/ps5-fg-loader.txt` should show `launch: VR`.
   On Base/Slim, look for increasing `QSSR: GPU completed` counts in `/data/vivr/ps5-worker.txt`.
@@ -518,10 +535,10 @@ show a large reduction in presentation-thread work but no consistent game fps ga
 ## Tips for the best picture
 
 - **Turn HDR off for VR** (PS5 Settings > Screen and Video > Video Output > HDR). The headset can't show HDR; with
-  HDR on the picture is softer and costs more GPU time. For dark scenes raise the game's brightness or VR picture >
+  HDR on VR costs a little more GPU time. For dark scenes raise the game's brightness or VR picture >
   Dark-area lift.
 - **Switch the headset on before starting the game.** If VI started in 2D, close it and relaunch
-  with PS VR2 connected. DEV.12 selects the VR renderer at launch.
+  with PS VR2 connected. DEV.13 selects the VR renderer at launch.
 - **Leave external frame-rate patches off in VR**. The QSSR 40 fps setting manages its own 40 FPS timing. Pro PSSR normally holds the game
   at an even 30 fps.
 - **Turn the PS Patch System's resolution entries off.** They overwrite VIVR's render resolution.
