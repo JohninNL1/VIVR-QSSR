@@ -1,6 +1,6 @@
 # PS5 VR settings
 
-DEV.10 requires firmware 13.60. It recognizes PPSA01547 and PPSA38500.
+DEV.11 requires firmware 13.60. It recognizes PPSA01547 and PPSA38500.
 Versions 01.002.001 and [01.003.001](vi-01.003.001.md) have a VR profile.
 The second needs DEV.8 or newer. [Installation](../README.md) covers controls and logs.
 
@@ -129,6 +129,8 @@ when frame generation loads.
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15. Menu (up and down): More head & ride > Gaze height | 0 | yes |
 | `ps5-fg-vr-haze` | Heat haze. AUTO is on. Use 1 for off or 2 for on. | AUTO | yes |
 | `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality (a further 4° blends); outside them they are drawn cheaper (bilinear, unsharpened, one warp per 2x2 pixels). Turns eye tracking on (not with `ps5-fg-vr-foveate-fixed`); with no eyes tracked the circle stays in the middle of the view, so it needs no calibration to save GPU time. Off costs ~1.3 ms a frame and can make head turns hitch. `0` = off. The menu offers 5, 10, 15, 20 | 10 | yes |
+| `ps5-fg-vr-fovea-box-off` | present = the eye pass's first phase (a thread a pixel) runs over both whole eyes again. Absent (the default; console 2026-12-10: 1.09-1.13 ms a block saved, tester: looks good): with foveation on it runs only over a box round the fovea in each eye (~12 % of the eye at 10 degrees and lens matching 1.3), where all but the fovea's threads only checked and ended. The same picture (replay, 9 sets); a block the fovea reaches past the box (a fast glance) is drawn a pixel for four for that pair, never left undrawn. Not while the menu, a banner or the gaze ring shows. VR log `fovea box: on ...` and every 10 s `fovea box: N of M pairs boxed, the boxes X % of the eyes on average` | absent (the box on) | yes |
+| `ps5-fg-vr-overlay-fovea-off` | present = foveation goes off while the menu, a banner or the gaze ring shows: every pixel is drawn (~2 ms a block more). Absent (the default; console 2026-12-10: 1.96-2.07 ms a block saved with the gaze ring up, tester: looks good): foveation stays on, only the blocks on their rectangles (and 0.02 tangent round them) are drawn a pixel at a time. VR log `fovea: kept while the menu, a banner or the gaze ring shows ...` | absent (foveation kept) | yes |
 | `ps5-fg-vr-foveate-fixed` | present = the full-quality circle stays in the middle of the view and the headset's eye tracking is off (the gaze ring too). Menu: VR eyes > Foveation type STATIONARY (EYE TRACKED = absent) | absent | yes |
 | `ps5-fg-vr-foveate-show` | present = the cheaper periphery is tinted red, to check that the sharp circle follows your eyes | off | yes |
 | `ps5-fg-vr-aim-zoom` | aiming down the sights in first person: absent or `0` = no zoom: the view stays as it was drawn just before L2, so neither the picture nor the window changes; `1` = the game's view narrows to the Aim field of view while the window keeps its size, the picture zoomed in it (81° / 60° = x1.35), and through the ~1 s the view takes to widen again after. The game's own aim zoom (about 21°) is not used; scopes stay the game's. Menu: VR aim > Aim zoom | `0` | yes |

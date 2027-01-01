@@ -211,6 +211,8 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
 
   | Since | Change (upstream) | Old behaviour back | Live | Evidence / log |
   |---|---|---|---|---|
+  | v0.3.1-dev.11 (vivr PR #14) | the eye pass's first phase only over a box round the fovea; foveation kept while the menu, a banner or the gaze ring shows (`vrstereo.comp` "THE FOVEA BOX", `block_full`, `vrfovbox.h`) | `ps5-fg-vr-fovea-box-off`, `ps5-fg-vr-overlay-fovea-off` | yes | `docs/vr-tests.md` 2026-12-10; VR log `fovea box:`, `fovea:` |
+  | v0.3.1-dev.11 (vivr PR #8) | `shadows-1280` (and the sun map of `rt-sun-pro` / `rt-sun-off`) changes the shadow map itself, not only the filter | none (code); `ps5-fg-patch-shadows-1280-off` leaves the map at the game's size | next launch | `docs/game-patches.md` GPU headroom; loader `game patches:` |
   | c117 | GPU frame copy-in (`a788fb3`, `copyin.inc`) | `ps5-fg-gpucopy-off` | yes | `docs/vr-tests.md` 2026-12-07; worker `live: frame copy-in on the ...` |
   | c116 | heat-haze input zeroed after resets, Heat haze AUTO stays on (#194, `haze_reset.inc`) | `ps5-fg-haze-reset-off` | yes | worker `haze reset:` |
   | c116 | UI layer search for HUD in view (`1b241ee` + 5N, `dcbprobe.inc` `uiauto_*`) | `ps5-fg-vr-uifind-off` | yes | VR log `hud:` |

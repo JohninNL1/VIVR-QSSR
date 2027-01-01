@@ -71,7 +71,7 @@ class Code:
 # ---- what differs between the versions, for the code that is built -------------------------------------------------
 V002 = dict(
     # the text padding's places (native/one/cave_layout.h)
-    c_fp=0x8f692e0, c_fps=0x8f69480, c_blink=0x8f69f00, c_fov=0x8f6a300, c_fov_in=0x8f6a3c0, c_fov_aim=0x8f6bc00,
+    c_fp=0x8f692e0, c_fps=0x8f69480, c_sun=0x8f694e0, c_blink=0x8f69f00, c_fov=0x8f6a300, c_fov_in=0x8f6a3c0, c_fov_aim=0x8f6bc00,
     c_pssr=0x8f6bd00, c_haze=0x8f6bdc0, c_tick=0x8f6be00, c_prone=0x8f6be60,
     # our words in the game's .bss (native/vi_addr.h)
     tick_slot=0xe7c5fa0, haze_off=0xe7c5fac, want=0xe7c5fb0, applied=0xe7c5fb4, fov_aim=0xe7c5fbc, fov_zoom=0xe7c5fc0,
@@ -82,7 +82,7 @@ V002 = dict(
     fov_site=0x4726d54, fov_setter=0xa77140, fov_fn=0x4bbd320,
     blink=0x12fc140, pssr=0x62e6bc5, pssr_cont=0x62e6c07, haze=0x62a98f0, tick=0x6c7c1d0,
     prone=0xb64415, prone_orig="b3014183ff020f8477010000", prone_end=0xb6453e,
-    fps_reader=0x1751e92, fps_ring=0xafad150)
+    fps_reader=0x1751e92, fps_ring=0xafad150, sun_site=0x3f73dba)
 V003 = dict(
     # the padding moved by -0xa0000 as a whole (0x8ec9300..0x8ecc000: M F L), so every place keeps its offset in it
     **{k: v - 0xa0000 for k, v in V002.items() if k.startswith("c_")},
@@ -98,7 +98,9 @@ V003 = dict(
     blink=0x11407c0, pssr=0x61f56e5, pssr_cont=0x61f5727, haze=0x61b6eb0,                   # E (pssr: and F)
     tick=0x6b98eb0,       # E; A finds the same handler by the native's uid
     prone=0xfa7625, prone_orig="b3014183ff020f8470010000", prone_end=0xfa776e,              # L (PR_SITE, PR_END)
-    fps_reader=0x194df72, fps_ring=0xaf06ce0)                                               # F, the reader's own operand
+    fps_reader=0x194df72, fps_ring=0xaf06ce0,                                               # F, the reader's own operand
+    sun_site=0x3d1dc6d)   # 01.002.001's 0x3f73dba by its code, alone in both executables (2027-01-01). The map's
+#                           size is picked at 0x2eab52e (0x2f2db2e there), the filter's texel size at 0x3d1e2d8
 
 
 # ---- the code in the padding ---------------------------------------------------------------------------------------
@@ -235,8 +237,11 @@ def rt_sun(tier):                                                     # E
             (0x40b8957, "418b8534010000", "b8" + i + "6690")]
 
 
-def sun_map(quality):                                                 # E
-    return (0x3d1e2d8, "8b83640c0000", "b8" + u32(quality) + "90")
+def sun_map(v, quality):
+    """The sun shadow map's quality written into the settings block, for both of its readers: make_xml.py sun_map."""
+    site, lea = v["sun_site"], "4c8da3180c0000"
+    c = Code(v["c_sun"]).raw("c783640c0000" + u32(quality) + lea).to("e9", site + 7)
+    return [c.line(), (site, lea, "e9" + rel(site, 5, v["c_sun"]) + "9090")]
 
 
 def bvh(quality):                                                     # E
@@ -271,7 +276,7 @@ PATCHES = {
     "closefix": [(0x64885d2, "20", "01")],                            # F M
     "pro-mode": [(0x61f4a3a, "800b10", "0f1f00")],                    # E
     "lod-75": lod(0.75), "lod-50": lod(0.5),
-    "rt-sun": rt_sun(1), "rt-sun-pro": rt_sun(2) + [sun_map(0)], "rt-sun-off": rt_sun(0) + [sun_map(2)],
+    "rt-sun": rt_sun(1), "rt-sun-pro": rt_sun(2) + sun_map(V003, 0), "rt-sun-off": rt_sun(0) + sun_map(V003, 2),
     "bvh-pro": bvh(3), "bvh-base": bvh(2),
     "fp-toggle": first_person(V003), "fp-fov-vr": fov_vr70(V003),
     "res-1368": render(1368 / 2160), "res-1344": render(1344 / 2160), "res-1296": render(0.6),
@@ -292,7 +297,7 @@ PATCHES = {
     "vol-low": [(0x3d1e06c, "8b83a80d0000", EMPTY_JS), (0x3d1e078, "8b83a40d0000", EMPTY_JS)],                 # E
     "rtshadows-off": [(0x2238f88, "8a884d050000", "b100" + nops(4)), (0x2eaba7d, "8a8b3c010000", "b100" + nops(4)),
                       (0x3d1e211, "8b8068050000", EMPTY_JS)],         # E
-    "bvh-low": [(0x3d1e310, "8b83bc0c0000", EMPTY_JS)], "shadows-1280": [sun_map(1)],                          # E
+    "bvh-low": [(0x3d1e310, "8b83bc0c0000", EMPTY_JS)], "shadows-1280": sun_map(V003, 1),
     "reflections-half": [(0x3d1ddc4, "83bb880c000000", "39c0" + nops(5))],                                     # E
     "pssr-35": pssr(0.35), "pssr-40": pssr(0.40), "pssr-45": pssr(0.45), "pssr-52": pssr(0.51666671), "pssr-60": pssr(0.60),
     "pssr-jitter": [(0x61f5538, "1f", "7f"), (0x61f5e1d, "1f", "7f")],                                         # F E
@@ -333,13 +338,17 @@ def self_check(old):
              "haze-live": heat_haze_live(V002), "script-tick": script_tick(V002), "prone": prone(V002),
              "fpscounter": fps_counter(V002, flags), "pssr-35": pssr_scale(V002, 0.35),
              "pssr-40": pssr_scale(V002, 0.40), "pssr-45": pssr_scale(V002, 0.45),
-             "pssr-52": pssr_scale(V002, 0.51666671), "pssr-60": pssr_scale(V002, 0.60)}
+             "pssr-52": pssr_scale(V002, 0.51666671), "pssr-60": pssr_scale(V002, 0.60),
+             "shadows-1280": sun_map(V002, 1)}
     bad = [pid for pid, lines in built.items() if sorted(lines) != sorted(old[pid])]
+    bad += [pid for pid, q in (("rt-sun-pro", 0), ("rt-sun-off", 2))  # the other lines: the same bytes in both versions
+            if not set(sun_map(V002, q)) <= set(old[pid]) or sorted(n for _, _, n in old[pid] if n not in
+               {n for _, _, n in sun_map(V002, q)}) != sorted(n for _, _, n in rt_sun(2 if q == 0 else 0))]
     # patches whose new bytes hold no address are the same in both versions
     same = [p for p in PATCHES if p.startswith("res-")] + [
         "fps-unlock", "fps-full", "fps-40", "fps-vr40", "gpumem", "noblur", "closefix", "pro-mode", "rt-sun",
-        "rt-sun-pro", "rt-sun-off", "bvh-pro", "bvh-base", "dof-off", "vol-low", "rtshadows-off", "bvh-low",
-        "shadows-1280", "reflections-half", "pssr-off", "pssr-jitter", "pssr-lodbias", "q-mip-balanced", "q-mip-auto"]
+        "bvh-pro", "bvh-base", "dof-off", "vol-low", "rtshadows-off", "bvh-low",
+        "reflections-half", "pssr-off", "pssr-jitter", "pssr-lodbias", "q-mip-balanced", "q-mip-auto"]
     bad += [pid for pid in same if sorted(n for _, _, n in old[pid]) != sorted(n for _, _, n in PATCHES[pid])]
     if set(PATCHES) != set(old):
         bad += sorted(set(PATCHES) ^ set(old))

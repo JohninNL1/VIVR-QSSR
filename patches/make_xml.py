@@ -194,18 +194,28 @@ def rt_sun_tier(t):
 rt_sun = rt_sun_tier(1)
 # the VR graphics page's Pro settings (native/one/patches.inc gp_vr_pro), on the PS5 preset or under the Pro's own
 # (the Pro graphics tier row): no source sets the Pro's fields apart - one tier read (0x3ce6abd, a ps5_preset site)
-# picks all nine together - so each is set at its readers, as rt_sun (RE 2026-12-05). The sun shadow map quality
-# (settings +0xc64, read once by the settings apply 0x4373560; table 1536 / 1280 / 2048 / 4096 at quality 0..3): the
-# Pro's 0 goes with its ray-traced sun, the base preset's 2 without it. BVH quality (+0xcbc, the same funnel into
-# 0xad19914): the Pro's 3, the base preset's 2.
+# picks all nine together - so each is set at its readers, as rt_sun (RE 2026-12-05). BVH quality (+0xcbc, the same
+# funnel into 0xad19914): the Pro's 3, the base preset's 2.
+# The sun shadow map quality (settings +0xc64; 1536 / 1280 / 2048 / 4096 at quality 0..3): the Pro's 0 goes with its
+# ray-traced sun, the base preset's 2 without it. It has two readers. The settings apply's (0x4374417) only turns it
+# into the shadow filter's texel size (1 / size); the map's own size is picked by the shadow renderer, from the graphics
+# sub-block (settings +0xc18) at +0x4c (0x332db2e, a jump table to 0x600 / 0x500 / 0x800 / 0x1000). Patching the first
+# alone (until v0.3.1-dev.10) left the map as it was and scaled the filter for another size. Found by esp1esp1
+# (ps5-mvfg issue #228, vivr PR #8), read again in both versions' executables 2027-01-01. So the value is written into
+# the settings block where the settings apply takes it (0x4373dba, the lea r12,[rbx+0xc18] of VI-Patch issue #42; rbx is
+# the block), and both readers see it: a jmp to code in the padding that stores it, runs the lea and jumps back. Plain
+# movs only: the game's code pages are execute-only, so code there cannot read data from the padding.
 def sun_map(q):
     import struct as _s
-    return (0x04374417, "8b83640c0000", "b8" + _s.pack("<I", q).hex() + "90")
+    site, lea, at = 0x04373dba, "4c8da3180c0000", 0x093694e0
+    code = "c783640c0000" + _s.pack("<I", q).hex() + lea            # mov dword [rbx+0xc64],q; lea r12,[rbx+0xc18]
+    code += "e9" + _s.pack("<i", site + 7 - (at + len(code) // 2 + 5)).hex()
+    return [(at, "00" * (len(code) // 2), code), (site, lea, "e9" + _s.pack("<i", at - (site + 5)).hex() + "9090")]
 def bvh(q):
     import struct as _s
     return [(0x0437444f, "8b83bc0c0000", "b8" + _s.pack("<I", q).hex() + "90")]
-rt_sun_pro = rt_sun_tier(2) + [sun_map(0)]
-rt_sun_none = rt_sun_tier(0) + [sun_map(2)]
+rt_sun_pro = rt_sun_tier(2) + sun_map(0)
+rt_sun_none = rt_sun_tier(0) + sun_map(2)
 # first person on foot, R3 + D-pad right toggles it: the view-mode controller's camera function (0x4bbe045) jumps to a
 # check of the pad's R3 + right press in the padding. ZiZc3's "First person" (VI-Patch), bytes as published. With VR on
 # the payload applies it by itself, and vr.inc vr_fp_tick presses it once (start in first person).
@@ -287,7 +297,7 @@ rt_shadows_off = [(0x045bc678, "8a884d050000", "b10090909090"),
 # the ray-tracing geometry tree at its lowest quality. nayr, from HSgod's low_bvh (GPL-3.0).
 bvh_low = [(0x0437444f, "8b83bc0c0000", "31c090909090")]
 # directional shadow maps 1280 (tier 1, instead of 2048 / 4096). HSgod's low_shadows=1 (GPL-3.0).
-shadows_1280 = [(0x04374417, "8b83640c0000", "b80100000090")]
+shadows_1280 = sun_map(1)  # the map itself since v0.3.1-dev.11, before it only the filter's texel size
 # reflection map 128 instead of 256. HSgod's low_reflections (GPL-3.0).
 reflections_half = [(0x04373f11, "83bb880c000000", "39c09090909090")]
 variants = [
@@ -327,7 +337,7 @@ variants = [
   ("Low volumetrics", "Volumetric fog, clouds and light shafts at their lowest quality: GPU headroom. On by itself at a VR launch.", "nayr (HSgod's low_volumetric)", volumetrics_low),
   ("No RT shadows", "No ray-traced shadows from cars, people and lamps, the fast soft-shadow filter: GPU headroom. On by itself at a VR launch.", "nayr (HSgod's low_shadows)", rt_shadows_off),
   ("Low BVH", "The ray-tracing geometry at its lowest quality: less ray-tracing work. On by itself at a VR launch.", "nayr (HSgod's low_bvh)", bvh_low),
-  ("Shadow maps 1280", "Sun shadow maps 1280 instead of 2048 / 4096: GPU headroom. On by itself at a VR launch.", "HSgod", shadows_1280),
+  ("Shadow maps 1280", "Sun shadow maps 1280 instead of 2048 / 4096: GPU headroom. On by itself at a VR launch.", "HSgod, esp1esp1 (the map itself)", shadows_1280),
   ("Reflections half size", "Reflection map 128 instead of 256: GPU headroom. On by itself at a VR launch.", "HSgod", reflections_half),
   ("PSSR 35 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1344x756 and upscales to 4K. Applied by the VR resolution PSSR 35 % (with PSSR kept for that launch). Enable only one PSSR scale.", "NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber", pssr_35),
   ("PSSR 40 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1536x864 and upscales to 4K. Applied by the VR resolution PSSR 40 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.40)),

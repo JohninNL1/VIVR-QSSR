@@ -152,12 +152,13 @@ static int gp_is_fps(const char *id) {
 /* the built-in patches in the game at this launch (applied or already in place): their lines in the code padding are
  * taken for frame generation's own code (cave.inc) - the first-person ones have code there, with zeros in it */
 static int g_gp_in[GP_COUNT];
-static int gp_written_ranges(uint32_t *va, uint32_t *len, int cap) {
+static int gp_written_ranges(uint32_t lo, uint32_t hi, uint32_t *va, uint32_t *len, int cap) {
     int m = 0;
     for (int i = 0; i < GP_COUNT; i++)
-        for (uint32_t l = 0; g_gp_in[i] && l < GP_TAB[i].nlines && m < cap; l++, m++) {
-            va[m] = GP_TAB[i].lines[l].addr - GP_BASE;
-            len[m] = GP_TAB[i].lines[l].len;
+        for (uint32_t l = 0; g_gp_in[i] && l < GP_TAB[i].nlines && m < cap; l++) {
+            const uint32_t a = GP_TAB[i].lines[l].addr - GP_BASE, n = GP_TAB[i].lines[l].len;
+            if (a < hi && a + n > lo) /* only the padding's: the rest would fill cave.inc's list first (vivr PR #8) */
+                va[m] = a, len[m] = n, m++;
         }
     return m;
 }

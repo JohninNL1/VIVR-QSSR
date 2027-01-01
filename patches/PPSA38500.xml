@@ -109,7 +109,8 @@
       <Line Type="bytes" Address="0x0332f0bb" Value="be0200000090" />
       <Line Type="bytes" Address="0x0332fae2" Value="41b90200000090" />
       <Line Type="bytes" Address="0x04639630" Value="b8020000006690" />
-      <Line Type="bytes" Address="0x04374417" Value="b80000000090" />
+      <Line Type="bytes" Address="0x093694e0" Value="c783640c0000000000004c8da3180c0000e9cba800fb" />
+      <Line Type="bytes" Address="0x04373dba" Value="e92157ff049090" />
     </PatchList>
   </Metadata>
   <Metadata Title="the game" Name="VR Pro: no ray-traced sun shadows" Note="PS5 Pro, the VR graphics page's RT sun shadows OFF under the Pro graphics tier: no ray-traced sun shadows, the base preset's sun shadow map (2048). Applied by the payload at a VR launch." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
@@ -120,7 +121,8 @@
       <Line Type="bytes" Address="0x0332f0bb" Value="be0000000090" />
       <Line Type="bytes" Address="0x0332fae2" Value="41b90000000090" />
       <Line Type="bytes" Address="0x04639630" Value="b8000000006690" />
-      <Line Type="bytes" Address="0x04374417" Value="b80200000090" />
+      <Line Type="bytes" Address="0x093694e0" Value="c783640c0000020000004c8da3180c0000e9cba800fb" />
+      <Line Type="bytes" Address="0x04373dba" Value="e92157ff049090" />
     </PatchList>
   </Metadata>
   <Metadata Title="the game" Name="VR Pro: BVH quality 3" Note="PS5 Pro, the VR graphics page's RT detail PRO on the PS5 preset: the ray-tracing geometry at the Pro preset's quality 3. Applied by the payload at a VR launch." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
@@ -244,9 +246,10 @@
       <Line Type="bytes" Address="0x0437444f" Value="31c090909090" />
     </PatchList>
   </Metadata>
-  <Metadata Title="the game" Name="Shadow maps 1280" Note="Sun shadow maps 1280 instead of 2048 / 4096: GPU headroom. On by itself at a VR launch." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+  <Metadata Title="the game" Name="Shadow maps 1280" Note="Sun shadow maps 1280 instead of 2048 / 4096: GPU headroom. On by itself at a VR launch." Author="HSgod, esp1esp1 (the map itself)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
-      <Line Type="bytes" Address="0x04374417" Value="b80100000090" />
+      <Line Type="bytes" Address="0x093694e0" Value="c783640c0000010000004c8da3180c0000e9cba800fb" />
+      <Line Type="bytes" Address="0x04373dba" Value="e92157ff049090" />
     </PatchList>
   </Metadata>
   <Metadata Title="the game" Name="Reflections half size" Note="Reflection map 128 instead of 256: GPU headroom. On by itself at a VR launch." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
