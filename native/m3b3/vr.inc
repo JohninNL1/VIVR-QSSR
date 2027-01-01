@@ -2136,16 +2136,24 @@ static volatile bool g_vr_phone_fov = false;
  * few seconds after a put-away and now and then sprinting. With the field of view: other first-person moments at the
  * patch's floor are not the phone. Phone mode rides over 1.5 s of the byte off 2 / 3, so at a put-away it ends as the
  * view widens (~1.1 s after the byte drops).
- * 01.003.001: the byte's place is not known (it was found by watching memory, and the code around it does not name it),
- * so phone mode never starts there */
+ * 01.003.001: the byte's place is not known (it was found by watching memory, and the code around it does not name it).
+ * There the phone's screen in the game's list of open screens stands in for it (menu.inc phone_ui_poll) */
 #define VR_VA_PHONE_STATE 0xaf0a4a8u
 #define VR_PHONE_STATE_UP 3u
 #define VR_PHONE_STATE_APP 2u
 #define VR_PHONE_STATE_GAP_NS 1500000000ull /* rides over an app's loading screen */
+static volatile uint64_t g_vr_phone_ui_tsc = 0;     /* 01.003.001: when the phone's screen was last in the list */
+static volatile uint64_t g_vr_phone_narrow_tsc = 0; /* ... the view was last as narrow as with the phone (vr_cam_hook) */
+#define VR_PHONE_UI_FRESH_NS 400000000ull           /* the list is read every 0.1 s */
+static inline bool vr_phone_recent(const volatile uint64_t *at, uint64_t ns)
+{
+    const uint64_t t = __atomic_load_n(at, __ATOMIC_RELAXED), now = tsc();
+    return t && (now < t || TSC_NS(t, now) < ns);
+}
 static inline bool vr_phone_state_up(void)
 {
     if (VI_IS_003)
-        return false;
+        return vr_phone_recent(&g_vr_phone_ui_tsc, VR_PHONE_UI_FRESH_NS);
     const uint8_t s = *(volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_PHONE_STATE);
     return s == VR_PHONE_STATE_UP || s == VR_PHONE_STATE_APP;
 }
@@ -2836,13 +2844,14 @@ static void vr_cf_measure(const float *f)
        *   tries to activate comfort mode on occasion as the camera pulls quickly upwards"): the game levels the camera
        *   as the phone comes up. From its first sign to 1 s after the last: D-pad up within 1.5 s (the phone's button
        *   [INFERENCE: GTA V's]), the game's view under 76 degrees in first person (the raise takes it 81 -> 70 in
-       *   0.6 s, read live; walking and sprinting stay over 79), or GTA's phone state up or in an app (vr_phone_state_up) */
+       *   0.6 s, read live; walking and sprinting stay over 79), or GTA's phone state up or in an app (vr_phone_state_up;
+       *   not 01.003.001's screen list: if that ever kept the phone's screen loaded, comfort would stay off) */
         static uint64_t s_asked_tsc = 0;
         const uint64_t tn = tsc();
         const uint64_t up = g_vr_cf_up_tsc;
         const bool asked = tn < __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED) ||
                            (up && tn >= up && tn - up < NS_TO_TSC(1500000000ull)) ||
-                           (*mode == 2 && f[20] > 1.0f && f[20] < 76.0f) || vr_phone_state_up();
+                           (*mode == 2 && f[20] > 1.0f && f[20] < 76.0f) || (!VI_IS_003 && vr_phone_state_up());
         if (asked)
             s_asked_tsc = tn;
         if (!s_auto && s_asked_tsc && tn - s_asked_tsc < NS_TO_TSC(1000000000ull))
@@ -3025,8 +3034,10 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
                     s_fp_rest = fv;
                 if (vr_phone_state_up())
                     s_state_tsc = now;
-                phone = fv <= VR_PHONE_FOV_MAX && s_fp_rest - fv > 1.0f && s_state_tsc &&
-                        TSC_NS(s_state_tsc, now) < VR_PHONE_STATE_GAP_NS;
+                const bool narrow = fv <= VR_PHONE_FOV_MAX && s_fp_rest - fv > 1.0f;
+                if (narrow)
+                    __atomic_store_n(&g_vr_phone_narrow_tsc, now, __ATOMIC_RELAXED);
+                phone = narrow && s_state_tsc && TSC_NS(s_state_tsc, now) < VR_PHONE_STATE_GAP_NS;
                 want = s_fp_rest;
             }
         }
